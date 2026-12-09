@@ -1,5 +1,5 @@
 import { Express, Response } from "express";
-import { authenticate, AuthRequest } from "../auth.ts";
+import { authenticate, requireActiveSubscription, AuthRequest } from "../auth.ts";
 import { db } from "../db.ts";
 
 const VALID_COUPONS: Record<string, number> = {
@@ -25,7 +25,7 @@ export function setupBarbershopRoutes(app: Express) {
     }
   });
 
-  app.patch("/api/barbershop", authenticate, async (req: AuthRequest, res: Response) => {
+  app.patch("/api/barbershop", authenticate, requireActiveSubscription, async (req: AuthRequest, res: Response) => {
     const { name, address, description, phone, openTime, closeTime, slotDuration, lunchStartTime, lunchEndTime, workingDays, primaryColor, secondaryColor, logoUrl, instagram, tiktok, facebook, schedulingType, couponCode } = req.body;
     
     try {

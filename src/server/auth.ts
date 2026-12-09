@@ -14,7 +14,40 @@ export interface AuthRequest extends Request {
     role: string;
     barbershopId: string;
     subscriptionStatus?: string;
+    trialEndsAt?: string | null;
+    appliedCoupon?: string | null;
   };
+}
+
+export function isSubscriptionAccessBlocked(user?: AuthRequest["user"]): boolean {
+  if (!user) return true;
+  if (user.appliedCoupon?.toUpperCase() === "FREEFV") return false;
+
+  const status = user.subscriptionStatus || "trial";
+  if (status === "premium" || status === "active") return false;
+
+  if (status === "trial") {
+    if (!user.trialEndsAt) return false;
+    const trialEndMs = new Date(user.trialEndsAt).getTime();
+    return !Number.isNaN(trialEndMs) && Date.now() > trialEndMs;
+  }
+
+  // free_restricted, payment_failed, past_due, cancelled, etc.
+  return true;
+}
+
+export function requireActiveSubscription(req: AuthRequest, res: Response, next: NextFunction) {
+  if (!req.user) {
+    return res.status(401).json({ error: "Unauthorized" });
+  }
+
+  if (isSubscriptionAccessBlocked(req.user)) {
+    return res.status(403).json({
+      error: "Funcionalidade disponível apenas no plano Premium. Regularize sua assinatura para continuar.",
+    });
+  }
+
+  next();
 }
 
 export async function authenticate(req: AuthRequest, res: Response, next: NextFunction) {
@@ -46,7 +79,7 @@ export async function authenticate(req: AuthRequest, res: Response, next: NextFu
     }
 
     const barbershop = shopDoc.data();
-    let currentStatus = barbershop?.subscriptionStatus;
+    let currentStatus = barbershop?.subscriptionStatus || "trial";
 
     // Support lifetime free premium access for users with FREEFV coupon
     if (barbershop?.appliedCoupon?.toUpperCase() === "FREEFV") {
@@ -55,10 +88,9 @@ export async function authenticate(req: AuthRequest, res: Response, next: NextFu
         currentStatus = "premium";
       }
     } else if (currentStatus === 'trial' && barbershop?.trialEndsAt) {
-      const now = new Date();
-      const trialEnd = new Date(barbershop.trialEndsAt);
+      const trialEndMs = new Date(barbershop.trialEndsAt).getTime();
       
-      if (now > trialEnd) {
+      if (!Number.isNaN(trialEndMs) && Date.now() > trialEndMs) {
         await shopRef.update({ subscriptionStatus: 'free_restricted' });
         currentStatus = 'free_restricted';
       }
@@ -66,7 +98,9 @@ export async function authenticate(req: AuthRequest, res: Response, next: NextFu
     
     req.user = {
       ...decoded,
-      subscriptionStatus: currentStatus
+      subscriptionStatus: currentStatus,
+      trialEndsAt: barbershop?.trialEndsAt ?? null,
+      appliedCoupon: barbershop?.appliedCoupon ?? null,
     };
     next();
   } catch (err: any) {

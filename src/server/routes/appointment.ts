@@ -1,5 +1,5 @@
 import { Express, Request, Response } from "express";
-import { authenticate, AuthRequest } from "../auth.ts";
+import { authenticate, requireActiveSubscription, AuthRequest } from "../auth.ts";
 import { db } from "../db.ts";
 import { v4 as uuidv4 } from "uuid";
 import { z } from "zod";
@@ -15,7 +15,7 @@ const appointmentSchema = z.object({
 
 export function setupAppointmentRoutes(app: Express) {
   // List appointments for the current barbershop
-  app.get("/api/appointments", authenticate, async (req: AuthRequest, res: Response) => {
+  app.get("/api/appointments", authenticate, requireActiveSubscription, async (req: AuthRequest, res: Response) => {
     try {
       const { start, end } = req.query;
       const barbershopId = req.user?.barbershopId!;
@@ -59,7 +59,7 @@ export function setupAppointmentRoutes(app: Express) {
   });
 
   // Create appointment
-  app.post("/api/appointments", authenticate, async (req: AuthRequest, res: Response) => {
+  app.post("/api/appointments", authenticate, requireActiveSubscription, async (req: AuthRequest, res: Response) => {
     try {
       const { serviceId, userId, customerName, customerPhone, date } = appointmentSchema.parse(req.body);
       const id = uuidv4();
@@ -185,7 +185,7 @@ export function setupAppointmentRoutes(app: Express) {
   });
 
   // Update status
-  app.patch("/api/appointments/:id/status", authenticate, async (req: AuthRequest, res: Response) => {
+  app.patch("/api/appointments/:id/status", authenticate, requireActiveSubscription, async (req: AuthRequest, res: Response) => {
     try {
       const { status } = req.body;
       const barbershopId = req.user?.barbershopId!;
@@ -224,7 +224,7 @@ export function setupAppointmentRoutes(app: Express) {
   });
 
   // Update appointment details (Date/Time/Service and Customer)
-  app.patch("/api/appointments/:id", authenticate, async (req: AuthRequest, res: Response) => {
+  app.patch("/api/appointments/:id", authenticate, requireActiveSubscription, async (req: AuthRequest, res: Response) => {
     try {
       const { date, serviceId, customerName, customerPhone } = req.body;
       const barbershopId = req.user?.barbershopId!;
@@ -360,7 +360,7 @@ export function setupAppointmentRoutes(app: Express) {
   });
 
   // Delete cancelled appointment
-  app.delete("/api/appointments/:id", authenticate, async (req: AuthRequest, res: Response) => {
+  app.delete("/api/appointments/:id", authenticate, requireActiveSubscription, async (req: AuthRequest, res: Response) => {
     try {
       const barbershopId = req.user?.barbershopId!;
       const appointmentRef = db.collection("barbershops")

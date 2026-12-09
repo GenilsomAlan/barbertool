@@ -1,10 +1,10 @@
 import { Express, Request, Response } from "express";
-import { authenticate, AuthRequest } from "../auth.ts";
+import { authenticate, requireActiveSubscription, AuthRequest } from "../auth.ts";
 import { db } from "../db.ts";
 
 export function setupCustomerRoutes(app: Express) {
   // List all customers for the current barbershop
-  app.get("/api/customers", authenticate, async (req: AuthRequest, res: Response) => {
+  app.get("/api/customers", authenticate, requireActiveSubscription, async (req: AuthRequest, res: Response) => {
     try {
       const customersSnapshot = await db.collection("barbershops")
         .doc(req.user?.barbershopId!)
@@ -21,7 +21,7 @@ export function setupCustomerRoutes(app: Express) {
   });
 
   // Get specific customer history
-  app.get("/api/customers/:id/history", authenticate, async (req: AuthRequest, res: Response) => {
+  app.get("/api/customers/:id/history", authenticate, requireActiveSubscription, async (req: AuthRequest, res: Response) => {
     try {
       const barbershopId = req.user?.barbershopId!;
       const customerDoc = await db.collection("barbershops")
@@ -51,7 +51,7 @@ export function setupCustomerRoutes(app: Express) {
   });
 
   // Update customer
-  app.patch("/api/customers/:id", authenticate, async (req: AuthRequest, res: Response) => {
+  app.patch("/api/customers/:id", authenticate, requireActiveSubscription, async (req: AuthRequest, res: Response) => {
     const { name, phone, email } = req.body;
     const barbershopId = req.user?.barbershopId!;
 
@@ -100,7 +100,7 @@ export function setupCustomerRoutes(app: Express) {
   });
 
   // Delete customer
-  app.delete("/api/customers/:id", authenticate, async (req: AuthRequest, res: Response) => {
+  app.delete("/api/customers/:id", authenticate, requireActiveSubscription, async (req: AuthRequest, res: Response) => {
     try {
       const barbershopId = req.user?.barbershopId!;
       const customerRef = db.collection("barbershops")

@@ -121,14 +121,18 @@ export function setupPaymentRoutes(app: Express) {
       console.error(`[Payment Route] Falha ao criar assinatura para barbearia ${barbershopId}:`, err.message);
 
       // Tratamento padronizado de erro de autorização
-      const isCardAuthError = err.asaasErrors?.some((e: any) =>
-        /cartão|transação|autorizad|cvv|saldo|recusad/i.test(e.description || e.code)
-      );
+      const isCardAuthError =
+        err?.status === 402 ||
+        Boolean(
+          err?.asaasErrors?.some((e: any) =>
+            /cartão|transação|autorizad|cvv|saldo|recusad/i.test(e?.description || e?.code || "")
+          )
+        );
 
       return res.status(isCardAuthError ? 402 : 400).json({
         success: false,
-        error: err.message || "Falha na autorização do cartão de crédito no Asaas.",
-        details: err.asaasErrors || [],
+        error: err?.message || "Falha na autorização do cartão de crédito no Asaas.",
+        details: err?.asaasErrors || [],
       });
     }
   };

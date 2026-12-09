@@ -1,5 +1,5 @@
 import { Express, Request, Response } from "express";
-import { authenticate, AuthRequest } from "../auth.ts";
+import { authenticate, requireActiveSubscription, AuthRequest } from "../auth.ts";
 import { db } from "../db.ts";
 import { v4 as uuidv4 } from "uuid";
 import { z } from "zod";
@@ -12,7 +12,7 @@ const serviceSchema = z.object({
 
 export function setupServiceRoutes(app: Express) {
   // List all services for the current barbershop
-  app.get("/api/services", authenticate, async (req: AuthRequest, res: Response) => {
+  app.get("/api/services", authenticate, requireActiveSubscription, async (req: AuthRequest, res: Response) => {
     try {
       const servicesSnapshot = await db.collection("barbershops")
         .doc(req.user?.barbershopId!)
@@ -29,7 +29,7 @@ export function setupServiceRoutes(app: Express) {
   });
 
   // Create a new service
-  app.post("/api/services", authenticate, async (req: AuthRequest, res: Response) => {
+  app.post("/api/services", authenticate, requireActiveSubscription, async (req: AuthRequest, res: Response) => {
     try {
       if (req.user?.role !== 'admin') {
         return res.status(403).json({ error: "Only admins can manage services" });
@@ -60,7 +60,7 @@ export function setupServiceRoutes(app: Express) {
   });
 
   // Delete a service
-  app.delete("/api/services/:id", authenticate, async (req: AuthRequest, res: Response) => {
+  app.delete("/api/services/:id", authenticate, requireActiveSubscription, async (req: AuthRequest, res: Response) => {
     try {
       if (req.user?.role !== 'admin') {
         return res.status(403).json({ error: "Only admins can manage services" });

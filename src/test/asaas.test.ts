@@ -11,6 +11,16 @@ import {
   asaasClient,
 } from "../server/services/asaasService.ts";
 import { setupPaymentRoutes } from "../server/routes/payment.ts";
+import { setupServiceRoutes } from "../server/routes/service.ts";
+import { setupAppointmentRoutes } from "../server/routes/appointment.ts";
+import { setupCustomerRoutes } from "../server/routes/customer.ts";
+import { setupStatsRoutes } from "../server/routes/stats.ts";
+import { setupBarbershopRoutes } from "../server/routes/barbershop.ts";
+import {
+  authenticate,
+  requireActiveSubscription,
+  isSubscriptionAccessBlocked,
+} from "../server/auth.ts";
 import { db } from "../server/db.ts";
 
 /**
@@ -446,7 +456,337 @@ export async function runAsaasPhase1Tests() {
     }
   }
 
+  // Helper para capturar handler de assinatura da rota POST /api/payments/asaas/subscription
+  const getSubscriptionPostHandler = () => {
+    let subPostHandler: any = null;
+    const mockApp: any = {
+      get: () => {},
+      post: (path: string, ...handlers: any[]) => {
+        if (path === "/api/payments/asaas/subscription") {
+          subPostHandler = handlers[handlers.length - 1];
+        }
+      },
+    };
+    setupPaymentRoutes(mockApp);
+    if (!subPostHandler) {
+      throw new Error("Handler POST /api/payments/asaas/subscription não registrado.");
+    }
+    return subPostHandler;
+  };
+
+  const runSubscriptionRouteWithMockAsaasError = async (asaasHttpStatus: number, errorsPayload: any[]) => {
+    const subPostHandler = getSubscriptionPostHandler();
+    let updatedPayload: any = null;
+
+    const mockShopRef = {
+      get: async () => ({
+        exists: true,
+        id: "shop_test_402",
+        data: () => ({
+          id: "shop_test_402",
+          name: "Barbearia Teste 402",
+          email: "teste@barbearia.com",
+          asaasCustomerId: "cus_test_402",
+          subscriptionStatus: "free_restricted",
+          trialEndsAt: pastDate.toISOString(),
+        }),
+      }),
+      update: async (data: any) => {
+        updatedPayload = data;
+      },
+    };
+
+    (db as any).collection = (name: string) => {
+      if (name === "barbershops") {
+        return { doc: () => mockShopRef };
+      }
+      return originalDbCollection.call(db, name);
+    };
+
+    globalThis.fetch = (async (url: any, init: any) => {
+      const urlStr = String(url);
+      if (urlStr.endsWith("/customers/cus_test_402")) {
+        return new Response(JSON.stringify({ id: "cus_test_402" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (urlStr.endsWith("/subscriptions") && init?.method === "POST") {
+        return new Response(JSON.stringify({ errors: errorsPayload }), {
+          status: asaasHttpStatus,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      throw new Error(`Fetch inesperado no teste 402/400: ${urlStr}`);
+    }) as any;
+
+    let statusCode = 0;
+    let jsonBody: any = null;
+    const mockReq: any = {
+      user: {
+        id: "user_test_402",
+        email: "teste@barbearia.com",
+        role: "admin",
+        barbershopId: "shop_test_402",
+      },
+      headers: {},
+      socket: { remoteAddress: "127.0.0.1" },
+      body: {
+        billingType: "CREDIT_CARD",
+        creditCard: {
+          holderName: "JOAO DA SILVA",
+          number: "4000000000000001",
+          expiryMonth: "12",
+          expiryYear: "2028",
+          ccv: "123",
+        },
+        creditCardHolderInfo: {
+          name: "João da Silva",
+          email: "teste@barbearia.com",
+          cpfCnpj: "01234567890",
+          postalCode: "01310100",
+          addressNumber: "100",
+          phone: "11999999999",
+        },
+      },
+    };
+    const mockRes: any = {
+      status(code: number) {
+        statusCode = code;
+        return this;
+      },
+      json(body: any) {
+        jsonBody = body;
+        return this;
+      },
+    };
+
+    await subPostHandler(mockReq, mockRes);
+    return { statusCode, jsonBody, updatedPayload };
+  };
+
+  // -------------------------------------------------------------
+  // Teste 12: Asaas devolve 402 com mensagem PT de cartão recusado -> Backend devolve HTTP 402
+  // -------------------------------------------------------------
+  console.log("\n▶ Teste 12: Rota POST /api/payments/asaas/subscription devolve HTTP 402 (Asaas 402 + descrição PT)");
+  try {
+    process.env.ASAAS_API_KEY = "test_sandbox_key_402_pt";
+    const res12 = await runSubscriptionRouteWithMockAsaasError(402, [
+      {
+        code: "invalid_creditCard",
+        description: "Transação não autorizada. Verifique os dados do cartão de crédito e tente novamente.",
+      },
+    ]);
+
+    if (
+      res12.statusCode === 402 &&
+      res12.jsonBody?.success === false &&
+      res12.updatedPayload?.subscriptionStatus === "payment_failed"
+    ) {
+      console.log(`  ✅ PASSOU: Backend retornou HTTP ${res12.statusCode} e atualizou status para payment_failed.`);
+      passedTests++;
+    } else {
+      throw new Error(`  ❌ FALHA: Esperado HTTP 402, obtido status=${res12.statusCode}, body=${JSON.stringify(res12.jsonBody)}`);
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    (db as any).collection = originalDbCollection;
+    process.env.ASAAS_API_KEY = oldKeyForSubTest;
+  }
+
+  // -------------------------------------------------------------
+  // Teste 13: Asaas devolve 402 com descrição em inglês sem palavras da regex -> Backend devolve HTTP 402
+  // -------------------------------------------------------------
+  console.log("\n▶ Teste 13: Rota POST /api/payments/asaas/subscription devolve HTTP 402 mesmo com descrição em inglês");
+  try {
+    process.env.ASAAS_API_KEY = "test_sandbox_key_402_en";
+    const res13 = await runSubscriptionRouteWithMockAsaasError(402, [
+      {
+        code: "card_declined",
+        description: "Card declined",
+      },
+    ]);
+
+    if (
+      res13.statusCode === 402 &&
+      res13.jsonBody?.success === false &&
+      res13.jsonBody?.error?.includes("Card declined") &&
+      res13.updatedPayload?.subscriptionStatus === "payment_failed"
+    ) {
+      console.log(`  ✅ PASSOU: err.status === 402 garantiu retorno HTTP ${res13.statusCode} sem depender da regex.`);
+      passedTests++;
+    } else {
+      throw new Error(`  ❌ FALHA: Esperado HTTP 402 para Card declined, obtido status=${res13.statusCode}, body=${JSON.stringify(res13.jsonBody)}`);
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    (db as any).collection = originalDbCollection;
+    process.env.ASAAS_API_KEY = oldKeyForSubTest;
+  }
+
+  // -------------------------------------------------------------
+  // Teste 14: Asaas devolve 400 genérico (sem regex) -> Backend devolve HTTP 400
+  // -------------------------------------------------------------
+  console.log("\n▶ Teste 14: Rota POST /api/payments/asaas/subscription devolve HTTP 400 para erro 400 genérico do Asaas");
+  try {
+    process.env.ASAAS_API_KEY = "test_sandbox_key_400";
+    const res14 = await runSubscriptionRouteWithMockAsaasError(400, [
+      {
+        code: "invalid_action",
+        description: "Invalid billing address parameter",
+      },
+    ]);
+
+    if (res14.statusCode === 400 && res14.jsonBody?.success === false) {
+      console.log(`  ✅ PASSOU: Erro 400 genérico do Asaas manteve retorno HTTP ${res14.statusCode}.`);
+      passedTests++;
+    } else {
+      throw new Error(`  ❌ FALHA: Esperado HTTP 400, obtido status=${res14.statusCode}, body=${JSON.stringify(res14.jsonBody)}`);
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    (db as any).collection = originalDbCollection;
+    process.env.ASAAS_API_KEY = oldKeyForSubTest;
+  }
+
+  // -------------------------------------------------------------
+  // Teste 15: Middleware requireActiveSubscription alinhado ao isBarbershopAccessBlocked
+  // -------------------------------------------------------------
+  console.log("\n▶ Teste 15: Middleware requireActiveSubscription bloqueia status sem acesso (403) e libera contas ativas");
+  const blockedStatuses = ["free_restricted", "payment_failed", "past_due", "cancelled"];
+  for (const status of blockedStatuses) {
+    let statusCode = 0;
+    let nextCalled = false;
+    requireActiveSubscription(
+      { user: { id: "u1", email: "u@b.com", role: "admin", barbershopId: "b1", subscriptionStatus: status } } as any,
+      {
+        status(code: number) {
+          statusCode = code;
+          return this;
+        },
+        json() {
+          return this;
+        },
+      } as any,
+      () => {
+        nextCalled = true;
+      }
+    );
+    if (statusCode !== 403 || nextCalled) {
+      throw new Error(`  ❌ FALHA: Status '${status}' deveria devolver 403, devolveu ${statusCode}`);
+    }
+  }
+
+  // Trial vencido deve ser bloqueado mesmo antes de normalizar
+  if (
+    !isSubscriptionAccessBlocked({
+      id: "u1",
+      email: "u@b.com",
+      role: "admin",
+      barbershopId: "b1",
+      subscriptionStatus: "trial",
+      trialEndsAt: pastDate.toISOString(),
+    })
+  ) {
+    throw new Error("  ❌ FALHA: Trial vencido deveria estar bloqueado.");
+  }
+
+  // Contas liberadas: premium, active, trial válido e cupom FREEFV
+  const allowedUsers = [
+    { id: "u1", email: "u@b.com", role: "admin", barbershopId: "b1", subscriptionStatus: "premium" },
+    { id: "u1", email: "u@b.com", role: "admin", barbershopId: "b1", subscriptionStatus: "active" },
+    { id: "u1", email: "u@b.com", role: "admin", barbershopId: "b1", subscriptionStatus: "trial", trialEndsAt: futureDate.toISOString() },
+    { id: "u1", email: "u@b.com", role: "admin", barbershopId: "b1", subscriptionStatus: "free_restricted", appliedCoupon: "FREEFV" },
+  ];
+  for (const user of allowedUsers) {
+    let nextCalled = false;
+    let statusCode = 0;
+    requireActiveSubscription(
+      { user } as any,
+      {
+        status(code: number) {
+          statusCode = code;
+          return this;
+        },
+        json() {
+          return this;
+        },
+      } as any,
+      () => {
+        nextCalled = true;
+      }
+    );
+    if (!nextCalled || statusCode !== 0) {
+      throw new Error(`  ❌ FALHA: Usuário '${user.subscriptionStatus}' (cupom=${(user as any).appliedCoupon || "-"}) deveria ter acesso liberado.`);
+    }
+  }
+  console.log("  ✅ PASSOU: requireActiveSubscription bloqueou free_restricted/payment_failed/past_due/cancelled/trial vencido e liberou premium/active/trial/FREEFV.");
+  passedTests++;
+
+  // -------------------------------------------------------------
+  // Teste 16: Aplicação correta do middleware nas rotas protegidas vs rotas abertas
+  // -------------------------------------------------------------
+  console.log("\n▶ Teste 16: Verificação de aplicação de requireActiveSubscription nas rotas corretas");
+  const registeredRoutes: Array<{ method: string; path: string; handlers: any[] }> = [];
+  const recorderApp: any = ["get", "post", "patch", "delete"].reduce((acc: any, method) => {
+    acc[method] = (path: string, ...handlers: any[]) => {
+      registeredRoutes.push({ method: method.toUpperCase(), path, handlers });
+    };
+    return acc;
+  }, {});
+
+  setupServiceRoutes(recorderApp);
+  setupAppointmentRoutes(recorderApp);
+  setupCustomerRoutes(recorderApp);
+  setupStatsRoutes(recorderApp);
+  setupBarbershopRoutes(recorderApp);
+  setupPaymentRoutes(recorderApp);
+
+  const mustBeProtected = [
+    ["GET", "/api/services"],
+    ["POST", "/api/services"],
+    ["DELETE", "/api/services/:id"],
+    ["GET", "/api/appointments"],
+    ["POST", "/api/appointments"],
+    ["PATCH", "/api/appointments/:id/status"],
+    ["PATCH", "/api/appointments/:id"],
+    ["DELETE", "/api/appointments/:id"],
+    ["GET", "/api/customers"],
+    ["GET", "/api/customers/:id/history"],
+    ["PATCH", "/api/customers/:id"],
+    ["DELETE", "/api/customers/:id"],
+    ["GET", "/api/stats"],
+    ["PATCH", "/api/barbershop"],
+  ];
+
+  for (const [method, path] of mustBeProtected) {
+    const route = registeredRoutes.find((r) => r.method === method && r.path === path);
+    if (!route || !route.handlers.includes(authenticate) || !route.handlers.includes(requireActiveSubscription)) {
+      throw new Error(`  ❌ FALHA: Rota ${method} ${path} não possui authenticate + requireActiveSubscription.`);
+    }
+  }
+
+  const mustStayOpenForBilling = [
+    ["GET", "/api/barbershop/me"],
+    ["GET", "/api/payments/plan"],
+    ["POST", "/api/payments/asaas/customer"],
+    ["POST", "/api/payments/asaas/subscription"],
+    ["POST", "/api/payments/subscribe"],
+    ["GET", "/api/payments/subscription"],
+    ["POST", "/api/payments/subscription/cancel"],
+    ["POST", "/api/payments/webhook"],
+  ];
+
+  for (const [method, path] of mustStayOpenForBilling) {
+    const route = registeredRoutes.find((r) => r.method === method && r.path === path);
+    if (!route || route.handlers.includes(requireActiveSubscription)) {
+      throw new Error(`  ❌ FALHA: Rota ${method} ${path} NÃO deveria usar requireActiveSubscription.`);
+    }
+  }
+  console.log("  ✅ PASSOU: Todas as 14 rotas protegidas exigem requireActiveSubscription e as 8 rotas de leitura/pagamento permanecem acessíveis.");
+  passedTests++;
+
   console.log("\n=============================================================");
-  console.log(`   SUCESSO TOTAL: ${passedTests}/11 TESTES PASSARAM COM ÊXITO!   `);
+  console.log(`   SUCESSO TOTAL: ${passedTests}/16 TESTES PASSARAM COM ÊXITO!   `);
   console.log("=============================================================\n");
 }

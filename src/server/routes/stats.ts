@@ -1,16 +1,11 @@
 import { Express, Response } from "express";
-import { authenticate, AuthRequest } from "../auth.ts";
+import { authenticate, requireActiveSubscription, AuthRequest } from "../auth.ts";
 import { db } from "../db.ts";
 
 export function setupStatsRoutes(app: Express) {
-  app.get("/api/stats", authenticate, async (req: AuthRequest, res: Response) => {
+  app.get("/api/stats", authenticate, requireActiveSubscription, async (req: AuthRequest, res: Response) => {
     try {
       const barbershopId = req.user?.barbershopId!;
-      const subscriptionStatus = req.user?.subscriptionStatus;
-      
-      if (subscriptionStatus === 'free_restricted') {
-        return res.status(403).json({ error: "Funcionalidade disponível apenas no plano Premium." });
-      }
 
       const dateQuery = (req.query.date as string) || new Date().toISOString().split('T')[0];
       const today = new Date(dateQuery);
