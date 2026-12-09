@@ -37,6 +37,10 @@ export function isSubscriptionAccessBlocked(user?: AuthRequest["user"]): boolean
 }
 
 export function requireActiveSubscription(req: AuthRequest, res: Response, next: NextFunction) {
+  if ((req as any).isAdminApiKey === true) {
+    return next();
+  }
+
   if (!req.user) {
     return res.status(401).json({ error: "Unauthorized" });
   }

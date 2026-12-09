@@ -381,22 +381,22 @@ export async function createMonthlyCreditCardSubscription(
       updatedAt: new Date().toISOString(),
     });
 
-    return {
-      success: true,
-      subscriptionId: asaasSubscription.id,
-      status: newSubscriptionStatus,
-      nextDueDate,
-      isTrialActive,
-      trialDaysRemaining,
-      planValue,
-      creditCard: {
-        brand: cardBrand,
-        last4: cardLast4,
-      },
-      message: isTrialActive
-        ? `Cartão validado com sucesso! Seu período de teste continua ativo por mais ${trialDaysRemaining} dias. A primeira cobrança ocorrerá em ${nextDueDate}.`
-        : "Assinatura ativada com sucesso! Seu plano Premium está liberado.",
-    };
+  return {
+    success: true,
+    subscriptionId: asaasSubscription.id,
+    status: newSubscriptionStatus,
+    nextDueDate,
+    isTrialActive,
+    trialDaysRemaining,
+    planValue,
+    creditCard: {
+      brand: cardBrand,
+      last4: cardLast4,
+    },
+    message: isTrialActive
+      ? `Cartão validado com sucesso! Seu período de teste continua ativo por mais ${trialDaysRemaining} dias. A primeira cobrança ocorrerá em ${nextDueDate}.`
+      : "Assinatura ativada com sucesso! Seu plano Premium está liberado.",
+  };
   } catch (err: any) {
     console.error(`[Asaas] Falha na autorização do cartão para barbearia ${barbershopId}:`, err.message);
 
@@ -412,10 +412,129 @@ export async function createMonthlyCreditCardSubscription(
 }
 
 /**
+ * Atualiza o cartão de crédito de uma assinatura recorrente existente no Asaas (PUT /subscriptions/{id}/creditCard)
+ * sem criar assinatura duplicada nem cobrar antecipadamente.
+ */
+export async function updateSubscriptionCreditCard(
+  barbershopId: string,
+  data: {
+    creditCard: CreditCardInput;
+    creditCardHolderInfo: CreditCardHolderInfoInput;
+    remoteIp?: string;
+  },
+  clientIp?: string
+) {
+  if (!data.creditCard?.number || !data.creditCard?.holderName || !data.creditCard?.expiryMonth || !data.creditCard?.expiryYear || !data.creditCard?.ccv) {
+    throw new Error("Dados do cartão de crédito incompletos.");
+  }
+
+  if (!data.creditCardHolderInfo?.name || !data.creditCardHolderInfo?.cpfCnpj || !data.creditCardHolderInfo?.postalCode || !data.creditCardHolderInfo?.phone) {
+    throw new Error("Dados do titular do cartão incompletos (Nome, CPF/CNPJ, CEP e Telefone são obrigatórios).");
+  }
+
+  const shopRef = db.collection("barbershops").doc(barbershopId);
+  const shopDoc = await shopRef.get();
+
+  if (!shopDoc.exists) {
+    throw new Error("Barbearia não encontrada.");
+  }
+
+  const barbershop = shopDoc.data();
+  if (!barbershop?.asaasSubscriptionId) {
+    throw new Error("Nenhuma assinatura vinculada encontrada para atualização do cartão.");
+  }
+
+  const cleanCardNumber = data.creditCard.number.replace(/\D/g, "");
+  const cleanCpfCnpj = data.creditCardHolderInfo.cpfCnpj.replace(/\D/g, "");
+  const cleanPostalCode = data.creditCardHolderInfo.postalCode.replace(/\D/g, "");
+  const cleanPhone = data.creditCardHolderInfo.phone.replace(/\D/g, "");
+  const cleanCardCcv = data.creditCard.ccv.trim();
+
+  const updatePayload = {
+    creditCard: {
+      holderName: data.creditCard.holderName.trim(),
+      number: cleanCardNumber,
+      expiryMonth: data.creditCard.expiryMonth.padStart(2, "0"),
+      expiryYear: data.creditCard.expiryYear.length === 2 ? `20${data.creditCard.expiryYear}` : data.creditCard.expiryYear,
+      ccv: cleanCardCcv,
+    },
+    creditCardHolderInfo: {
+      name: data.creditCardHolderInfo.name.trim(),
+      email: data.creditCardHolderInfo.email.trim(),
+      cpfCnpj: cleanCpfCnpj,
+      postalCode: cleanPostalCode,
+      addressNumber: data.creditCardHolderInfo.addressNumber,
+      addressComplement: data.creditCardHolderInfo.addressComplement || null,
+      phone: cleanPhone,
+      mobilePhone: data.creditCardHolderInfo.mobilePhone ? data.creditCardHolderInfo.mobilePhone.replace(/\D/g, "") : cleanPhone,
+    },
+    remoteIp: clientIp || data.remoteIp || "127.0.0.1",
+  };
+
+  console.log(`[Asaas] Atualizando cartão da assinatura ${barbershop.asaasSubscriptionId} (barbearia ${barbershopId}).`);
+
+  const updatedSub = await asaasRequest(`/subscriptions/${barbershop.asaasSubscriptionId}/creditCard`, {
+    method: "PUT",
+    body: updatePayload,
+  });
+
+  const cardLast4 = cleanCardNumber.slice(-4);
+  const cardBrand = updatedSub?.creditCard?.creditCardBrand || barbershop.creditCardBrand || "CREDIT_CARD";
+  const { isTrialActive, trialDaysRemaining, nextDueDate: fallbackNextDueDate } = calculateTrialAndNextDueDate(barbershop);
+  const resolvedNextDueDate =
+    (typeof updatedSub?.nextDueDate === "string" && updatedSub.nextDueDate.trim()) ||
+    barbershop.nextDueDate ||
+    fallbackNextDueDate;
+
+  await shopRef.update({
+    hasPaymentMethod: true,
+    creditCardBrand: cardBrand,
+    creditCardLast4: cardLast4,
+    nextDueDate: resolvedNextDueDate,
+    lastPaymentError: null,
+    updatedAt: new Date().toISOString(),
+  });
+
+  return {
+    success: true,
+    subscriptionId: barbershop.asaasSubscriptionId,
+    status: barbershop.subscriptionStatus || (isTrialActive ? "trial" : "premium"),
+    nextDueDate: resolvedNextDueDate,
+    isTrialActive,
+    trialDaysRemaining,
+    planValue: barbershop.planValue || getAsaasConfig().planValue,
+    creditCard: {
+      brand: cardBrand,
+      last4: cardLast4,
+    },
+    message: "Cartão de crédito atualizado com sucesso para as próximas cobranças.",
+  };
+}
+
+/**
+ * Soma 1 mês a uma data YYYY-MM-DD preservando dia do mês quando possível.
+ */
+export function addOneMonthToYmd(dateStr: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr.trim());
+  if (!match) return dateStr;
+  const year = parseInt(match[1], 10);
+  const monthIndex = parseInt(match[2], 10) - 1;
+  const day = parseInt(match[3], 10);
+  const nextMonthFirst = new Date(Date.UTC(year, monthIndex + 1, 1));
+  const lastDayOfNextMonth = new Date(
+    Date.UTC(nextMonthFirst.getUTCFullYear(), nextMonthFirst.getUTCMonth() + 1, 0)
+  ).getUTCDate();
+  const clampedDay = Math.min(day, lastDayOfNextMonth);
+  const result = new Date(Date.UTC(nextMonthFirst.getUTCFullYear(), nextMonthFirst.getUTCMonth(), clampedDay));
+  return result.toISOString().slice(0, 10);
+}
+
+/**
  * Consulta o status atual da assinatura e do período de teste da barbearia
  */
 export async function getSubscriptionDetails(barbershopId: string) {
-  const shopDoc = await db.collection("barbershops").doc(barbershopId).get();
+  const shopRef = db.collection("barbershops").doc(barbershopId);
+  const shopDoc = await shopRef.get();
 
   if (!shopDoc.exists) {
     throw new Error("Barbearia não encontrada.");
@@ -426,10 +545,39 @@ export async function getSubscriptionDetails(barbershopId: string) {
   const { isTrialActive, trialDaysRemaining, nextDueDate } = calculateTrialAndNextDueDate(barbershop);
 
   let asaasLiveStatus: string | null = null;
+  let asaasLiveNextDueDate: string | null = null;
+  let asaasCardBrand: string | null = null;
+  let asaasCardLast4: string | null = null;
+
   if (barbershop.asaasSubscriptionId) {
     try {
       const sub = await asaasRequest(`/subscriptions/${barbershop.asaasSubscriptionId}`);
       asaasLiveStatus = sub?.status || null;
+
+      if (typeof sub?.nextDueDate === "string" && sub.nextDueDate.trim()) {
+        asaasLiveNextDueDate = sub.nextDueDate.trim();
+      }
+      if (sub?.creditCard?.creditCardBrand) {
+        asaasCardBrand = sub.creditCard.creditCardBrand;
+      }
+      if (sub?.creditCard?.creditCardNumber) {
+        asaasCardLast4 = String(sub.creditCard.creditCardNumber).slice(-4);
+      }
+
+      const syncUpdates: Record<string, any> = {};
+      if (asaasLiveNextDueDate && asaasLiveNextDueDate !== barbershop.nextDueDate) {
+        syncUpdates.nextDueDate = asaasLiveNextDueDate;
+      }
+      if (asaasCardBrand && asaasCardBrand !== barbershop.creditCardBrand) {
+        syncUpdates.creditCardBrand = asaasCardBrand;
+      }
+      if (asaasCardLast4 && asaasCardLast4 !== barbershop.creditCardLast4) {
+        syncUpdates.creditCardLast4 = asaasCardLast4;
+      }
+      if (Object.keys(syncUpdates).length > 0) {
+        syncUpdates.updatedAt = new Date().toISOString();
+        await shopRef.update(syncUpdates).catch(() => {});
+      }
     } catch {
       // Falha não-bloqueante na consulta externa
     }
@@ -444,9 +592,9 @@ export async function getSubscriptionDetails(barbershopId: string) {
     cycle: "MONTHLY",
     billingType: "CREDIT_CARD",
     hasPaymentMethod: Boolean(barbershop.hasPaymentMethod),
-    nextDueDate: barbershop.nextDueDate || nextDueDate,
-    creditCardBrand: barbershop.creditCardBrand || null,
-    creditCardLast4: barbershop.creditCardLast4 || null,
+    nextDueDate: asaasLiveNextDueDate || barbershop.nextDueDate || nextDueDate,
+    creditCardBrand: asaasCardBrand || barbershop.creditCardBrand || null,
+    creditCardLast4: asaasCardLast4 || barbershop.creditCardLast4 || null,
     asaasSubscriptionId: barbershop.asaasSubscriptionId || null,
     asaasCustomerId: barbershop.asaasCustomerId || null,
     asaasLiveStatus,
@@ -562,16 +710,36 @@ export async function processAsaasWebhookEvent(payload: any): Promise<{
 
     switch (event) {
       case "PAYMENT_RECEIVED":
-      case "PAYMENT_CONFIRMED":
-        await shopRef.update({
+      case "PAYMENT_CONFIRMED": {
+        let resolvedNextDueDate: string | null = null;
+        if (subscriptionId && getAsaasConfig().apiKey) {
+          try {
+            const sub = await asaasRequest(`/subscriptions/${subscriptionId}`);
+            if (typeof sub?.nextDueDate === "string" && sub.nextDueDate.trim()) {
+              resolvedNextDueDate = sub.nextDueDate.trim();
+            }
+          } catch {
+            // Não bloqueia webhook se consulta à assinatura falhar
+          }
+        }
+        if (!resolvedNextDueDate && typeof payment?.dueDate === "string" && payment.dueDate.trim()) {
+          resolvedNextDueDate = addOneMonthToYmd(payment.dueDate);
+        }
+
+        const updateFields: Record<string, any> = {
           subscriptionStatus: "premium",
           lastPaymentStatus: "CONFIRMED",
           lastPaymentAt: new Date().toISOString(),
-          nextDueDate: payment?.dueDate || null,
           updatedAt: new Date().toISOString(),
-        });
+        };
+        if (resolvedNextDueDate) {
+          updateFields.nextDueDate = resolvedNextDueDate;
+        }
+
+        await shopRef.update(updateFields);
         console.log(`[Asaas Webhook] Barbearia ${matchedBarbershopId} promovida para 'premium' via evento ${event}`);
         break;
+      }
 
       case "PAYMENT_OVERDUE":
         await shopRef.update({

@@ -2,7 +2,7 @@ import { Express, Response } from "express";
 import bcrypt from "bcryptjs";
 import { v4 as uuidv4 } from "uuid";
 import { db } from "../db.ts";
-import { authenticate, AuthRequest } from "../auth.ts";
+import { authenticate, requireActiveSubscription, AuthRequest } from "../auth.ts";
 import { z } from "zod";
 import { deleteUserAccountAndData } from "../utils/deleteAccount.ts";
 
@@ -20,7 +20,7 @@ const updatePasswordSchema = z.object({
 });
 
 export function setupUserRoutes(app: Express) {
-  app.get("/api/users", authenticate, async (req: AuthRequest, res: Response) => {
+  app.get("/api/users", authenticate, requireActiveSubscription, async (req: AuthRequest, res: Response) => {
     try {
       const usersSnapshot = await db.collection("users")
         .where("barbershopId", "==", req.user?.barbershopId)
@@ -43,18 +43,10 @@ export function setupUserRoutes(app: Express) {
     }
   });
 
-  app.post("/api/users", authenticate, async (req: AuthRequest, res: Response) => {
+  app.post("/api/users", authenticate, requireActiveSubscription, async (req: AuthRequest, res: Response) => {
     try {
       if (req.user?.role !== "admin") {
         return res.status(403).json({ error: "Only admins can manage users" });
-      }
-
-      // Restrict user creation to premium and trial plans
-      const subStatus = req.user?.subscriptionStatus;
-      if (subStatus !== "premium" && subStatus !== "trial" && subStatus !== "active") {
-        return res.status(403).json({ 
-          error: "A funcionalidade de criar novos acessos (membros de equipe) está disponível apenas nos planos Teste Grátis e Premium. Por favor, atualize sua assinatura para continuar." 
-        });
       }
 
       const { name, email, password, role, phone, avatarUrl } = createUserSchema.parse(req.body);
@@ -92,7 +84,7 @@ export function setupUserRoutes(app: Express) {
     }
   });
 
-  app.delete("/api/users/me", authenticate, async (req: AuthRequest, res: Response) => {
+  app.delete("/api/users/me", authenticate, requireActiveSubscription, async (req: AuthRequest, res: Response) => {
     try {
       const userId = req.user?.id;
       const role = req.user?.role;
@@ -110,7 +102,7 @@ export function setupUserRoutes(app: Express) {
     }
   });
 
-  app.delete("/api/users/:id", authenticate, async (req: AuthRequest, res: Response) => {
+  app.delete("/api/users/:id", authenticate, requireActiveSubscription, async (req: AuthRequest, res: Response) => {
     try {
       if (req.user?.role !== "admin") {
         return res.status(403).json({ error: "Only admins can manage users" });
@@ -138,7 +130,7 @@ export function setupUserRoutes(app: Express) {
     }
   });
 
-  app.patch("/api/users/:id", authenticate, async (req: AuthRequest, res: Response) => {
+  app.patch("/api/users/:id", authenticate, requireActiveSubscription, async (req: AuthRequest, res: Response) => {
     try {
       const { id } = req.params;
       const { avatarUrl, name, phone } = req.body;
@@ -170,7 +162,7 @@ export function setupUserRoutes(app: Express) {
     }
   });
 
-  app.patch("/api/users/:id/password", authenticate, async (req: AuthRequest, res: Response) => {
+  app.patch("/api/users/:id/password", authenticate, requireActiveSubscription, async (req: AuthRequest, res: Response) => {
     try {
       if (req.user?.role !== "admin") {
         return res.status(403).json({ error: "Only admins can change passwords" });
@@ -195,7 +187,7 @@ export function setupUserRoutes(app: Express) {
     }
   });
 
-  app.post("/api/users/:id/regenerate-token", authenticate, async (req: AuthRequest, res: Response) => {
+  app.post("/api/users/:id/regenerate-token", authenticate, requireActiveSubscription, async (req: AuthRequest, res: Response) => {
     try {
       const { id } = req.params;
       

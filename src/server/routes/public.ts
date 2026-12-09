@@ -3,6 +3,7 @@ import { db } from "../db.ts";
 import { z } from "zod";
 import { v4 as uuidv4 } from "uuid";
 import { createNotification } from "./notification.ts";
+import { isSubscriptionAccessBlocked } from "../auth.ts";
 import nodemailer from "nodemailer";
 
 const createPublicAppointmentSchema = z.object({
@@ -77,7 +78,17 @@ export function setupPublicRoutes(app: Express) {
       }
       const barbershop = shopDoc.data();
 
-      if (barbershop?.subscriptionStatus === 'free_restricted') {
+      if (
+        isSubscriptionAccessBlocked({
+          id: user.id || "public",
+          email: user.email || "",
+          role: user.role || "barber",
+          barbershopId: user.barbershopId,
+          subscriptionStatus: barbershop?.subscriptionStatus,
+          trialEndsAt: barbershop?.trialEndsAt ?? null,
+          appliedCoupon: barbershop?.appliedCoupon ?? null,
+        })
+      ) {
         return res.status(403).json({ error: "Agendamentos online desativados para esta barbearia por falta de pagamento." });
       }
       
@@ -142,6 +153,20 @@ export function setupPublicRoutes(app: Express) {
         return res.status(404).json({ error: "Barbearia não encontrada" });
       }
       const shop = shopDoc.data();
+
+      if (
+        isSubscriptionAccessBlocked({
+          id: barber.id || "public",
+          email: barber.email || "",
+          role: barber.role || "barber",
+          barbershopId: barber.barbershopId,
+          subscriptionStatus: shop?.subscriptionStatus,
+          trialEndsAt: shop?.trialEndsAt ?? null,
+          appliedCoupon: shop?.appliedCoupon ?? null,
+        })
+      ) {
+        return res.status(403).json({ error: "Agendamentos online desativados para esta barbearia por falta de pagamento." });
+      }
       
       // Check if it's a working day
       const dayOfWeek = new Date(date as string).getDay();
@@ -255,7 +280,17 @@ export function setupPublicRoutes(app: Express) {
       }
       const shop = shopDoc.data();
 
-      if (shop?.subscriptionStatus === 'free_restricted') {
+      if (
+        isSubscriptionAccessBlocked({
+          id: barber.id || "public",
+          email: barber.email || "",
+          role: barber.role || "barber",
+          barbershopId: barber.barbershopId,
+          subscriptionStatus: shop?.subscriptionStatus,
+          trialEndsAt: shop?.trialEndsAt ?? null,
+          appliedCoupon: shop?.appliedCoupon ?? null,
+        })
+      ) {
         return res.status(403).json({ error: "Agendamentos online desativados para esta barbearia por falta de pagamento." });
       }
       

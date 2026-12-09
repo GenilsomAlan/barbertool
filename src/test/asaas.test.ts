@@ -8,6 +8,8 @@ import {
   createCustomer,
   createSubscription,
   createMonthlyCreditCardSubscription,
+  getSubscriptionDetails,
+  addOneMonthToYmd,
   asaasClient,
 } from "../server/services/asaasService.ts";
 import { setupPaymentRoutes } from "../server/routes/payment.ts";
@@ -16,6 +18,10 @@ import { setupAppointmentRoutes } from "../server/routes/appointment.ts";
 import { setupCustomerRoutes } from "../server/routes/customer.ts";
 import { setupStatsRoutes } from "../server/routes/stats.ts";
 import { setupBarbershopRoutes } from "../server/routes/barbershop.ts";
+import { setupUserRoutes } from "../server/routes/user.ts";
+import { setupNotificationRoutes } from "../server/routes/notification.ts";
+import { setupAdminRoutes } from "../server/routes/admin.ts";
+import { setupPublicRoutes } from "../server/routes/public.ts";
 import {
   authenticate,
   requireActiveSubscription,
@@ -316,6 +322,7 @@ export async function runAsaasPhase1Tests() {
         }
       },
       post: () => {},
+      put: () => {},
     };
     setupPaymentRoutes(mockApp);
 
@@ -466,6 +473,7 @@ export async function runAsaasPhase1Tests() {
           subPostHandler = handlers[handlers.length - 1];
         }
       },
+      put: () => {},
     };
     setupPaymentRoutes(mockApp);
     if (!subPostHandler) {
@@ -728,7 +736,7 @@ export async function runAsaasPhase1Tests() {
   // -------------------------------------------------------------
   console.log("\n▶ Teste 16: Verificação de aplicação de requireActiveSubscription nas rotas corretas");
   const registeredRoutes: Array<{ method: string; path: string; handlers: any[] }> = [];
-  const recorderApp: any = ["get", "post", "patch", "delete"].reduce((acc: any, method) => {
+  const recorderApp: any = ["get", "post", "put", "patch", "delete"].reduce((acc: any, method) => {
     acc[method] = (path: string, ...handlers: any[]) => {
       registeredRoutes.push({ method: method.toUpperCase(), path, handlers });
     };
@@ -786,7 +794,341 @@ export async function runAsaasPhase1Tests() {
   console.log("  ✅ PASSOU: Todas as 14 rotas protegidas exigem requireActiveSubscription e as 8 rotas de leitura/pagamento permanecem acessíveis.");
   passedTests++;
 
+  // -------------------------------------------------------------
+  // Teste 17: getSubscriptionDetails prioriza nextDueDate vivo da assinatura no Asaas (ex.: 2027-01-09)
+  // -------------------------------------------------------------
+  console.log("\n▶ Teste 17: getSubscriptionDetails retorna nextDueDate atualizado da assinatura no Asaas (2027-01-09)");
+  let syncedData: any = null;
+  try {
+    process.env.ASAAS_API_KEY = "test_sandbox_key_next_due";
+    const mockBarberFcRef = {
+      get: async () => ({
+        exists: true,
+        id: "shop_barber_fc",
+        data: () => ({
+          id: "shop_barber_fc",
+          name: "Barber FC",
+          subscriptionStatus: "premium",
+          nextDueDate: "2026-12-09", // data antiga que acabou de ser paga
+          trialEndsAt: "2026-07-23T17:09:49.415Z",
+          asaasSubscriptionId: "sub_vfc0nccokomp3obc",
+          hasPaymentMethod: true,
+          creditCardBrand: "MASTERCARD",
+          creditCardLast4: "7389",
+          planValue: 49.9,
+        }),
+      }),
+      update: async (data: any) => {
+        syncedData = data;
+      },
+    };
+    (db as any).collection = (name: string) => {
+      if (name === "barbershops") return { doc: () => mockBarberFcRef };
+      return originalDbCollection.call(db, name);
+    };
+    globalThis.fetch = (async (url: any) => {
+      if (String(url).endsWith("/subscriptions/sub_vfc0nccokomp3obc")) {
+        return new Response(
+          JSON.stringify({
+            id: "sub_vfc0nccokomp3obc",
+            status: "ACTIVE",
+            nextDueDate: "2027-01-09",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      throw new Error(`Fetch inesperado no teste 17: ${url}`);
+    }) as any;
+
+    const details = await getSubscriptionDetails("shop_barber_fc");
+    if (details.nextDueDate === "2027-01-09" && syncedData?.nextDueDate === "2027-01-09") {
+      console.log(`  ✅ PASSOU: nextDueDate corrigido para ${details.nextDueDate} e sincronizado no banco.`);
+      passedTests++;
+    } else {
+      throw new Error(`  ❌ FALHA: Esperado 2027-01-09, obtido ${details.nextDueDate}, sync=${JSON.stringify(syncedData)}`);
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    (db as any).collection = originalDbCollection;
+    process.env.ASAAS_API_KEY = oldKeyForSubTest;
+  }
+
+  // -------------------------------------------------------------
+  // Teste 18: Webhook PAYMENT_CONFIRMED não sobrescreve nextDueDate com a data já paga
+  // -------------------------------------------------------------
+  console.log("\n▶ Teste 18: Webhook PAYMENT_CONFIRMED preserva/avança nextDueDate para próximo ciclo");
+  let webhookShopUpdate: any = null;
+  try {
+    process.env.ASAAS_API_KEY = "test_sandbox_key_webhook_next_due";
+    const mockShopRef18 = {
+      update: async (data: any) => {
+        webhookShopUpdate = data;
+      },
+    };
+    (db as any).collection = (name: string) => {
+      if (name === "processed_webhooks") {
+        return {
+          doc: () => ({
+            get: async () => ({ exists: false }),
+            set: async () => {},
+          }),
+        };
+      }
+      if (name === "barbershops") {
+        return {
+          doc: () => ({
+            get: async () => ({ exists: true, id: "shop_wh_18" }),
+            update: mockShopRef18.update,
+          }),
+          where: () => ({
+            limit: () => ({
+              get: async () => ({ empty: false, docs: [{ id: "shop_wh_18" }] }),
+            }),
+          }),
+        };
+      }
+      return originalDbCollection.call(db, name);
+    };
+    globalThis.fetch = (async (url: any) => {
+      if (String(url).endsWith("/subscriptions/sub_wh_18")) {
+        return new Response(JSON.stringify({ id: "sub_wh_18", nextDueDate: "2027-01-09" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      throw new Error(`Fetch inesperado no teste 18: ${url}`);
+    }) as any;
+
+    await processAsaasWebhookEvent({
+      id: `evt_wh_18_${Date.now()}`,
+      event: "PAYMENT_CONFIRMED",
+      payment: {
+        id: "pay_wh_18",
+        subscription: "sub_wh_18",
+        customer: "cus_wh_18",
+        dueDate: "2026-12-09",
+      },
+    });
+
+    if (webhookShopUpdate?.nextDueDate === "2027-01-09" && addOneMonthToYmd("2026-12-09") === "2027-01-09") {
+      console.log(`  ✅ PASSOU: Webhook gravou nextDueDate=${webhookShopUpdate.nextDueDate} (e fallback mensal=${addOneMonthToYmd("2026-12-09")}).`);
+      passedTests++;
+    } else {
+      throw new Error(`  ❌ FALHA: Webhook gravou nextDueDate incorreto: ${JSON.stringify(webhookShopUpdate)}`);
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    (db as any).collection = originalDbCollection;
+    process.env.ASAAS_API_KEY = oldKeyForSubTest;
+  }
+
+  // -------------------------------------------------------------
+  // Teste 19: Troca de cartão (PUT /api/payments/subscription/credit-card) sucesso 200 e recusa 402
+  // -------------------------------------------------------------
+  console.log("\n▶ Teste 19: Rota PUT /api/payments/subscription/credit-card atualiza cartão (200) e trata recusa (402)");
+  try {
+    process.env.ASAAS_API_KEY = "test_sandbox_key_update_cc";
+    let putCardHandler: any = null;
+    const mockPutApp: any = {
+      get: () => {},
+      post: () => {},
+      put: (path: string, ...handlers: any[]) => {
+        if (path === "/api/payments/subscription/credit-card") {
+          putCardHandler = handlers[handlers.length - 1];
+        }
+      },
+    };
+    setupPaymentRoutes(mockPutApp);
+    if (!putCardHandler) throw new Error("Rota PUT /api/payments/subscription/credit-card não registrada.");
+
+    const mockShopRef19 = {
+      get: async () => ({
+        exists: true,
+        id: "shop_cc_19",
+        data: () => ({
+          id: "shop_cc_19",
+          subscriptionStatus: "premium",
+          asaasSubscriptionId: "sub_cc_19",
+          nextDueDate: "2027-01-09",
+          planValue: 49.9,
+        }),
+      }),
+      update: async () => {},
+    };
+    (db as any).collection = (name: string) => {
+      if (name === "barbershops") return { doc: () => mockShopRef19 };
+      return originalDbCollection.call(db, name);
+    };
+
+    const runCardUpdate = async (asaasStatus: number, payload: any) => {
+      globalThis.fetch = (async (url: any, init: any) => {
+        if (String(url).endsWith("/subscriptions/sub_cc_19/creditCard") && init?.method === "PUT") {
+          return new Response(JSON.stringify(payload), {
+            status: asaasStatus,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        throw new Error(`Fetch inesperado no teste 19: ${url}`);
+      }) as any;
+
+      let statusCode = 0;
+      let jsonBody: any = null;
+      await putCardHandler(
+        {
+          user: { id: "u19", email: "u@b.com", role: "admin", barbershopId: "shop_cc_19" },
+          headers: {},
+          socket: { remoteAddress: "127.0.0.1" },
+          body: {
+            creditCard: { holderName: "BARBER FC", number: "5100000000001234", expiryMonth: "12", expiryYear: "2029", ccv: "456" },
+            creditCardHolderInfo: { name: "Barber FC", email: "u@b.com", cpfCnpj: "01234567890", postalCode: "01310100", addressNumber: "10", phone: "11999999999" },
+          },
+        },
+        {
+          status(code: number) { statusCode = code; return this; },
+          json(body: any) { jsonBody = body; return this; },
+        }
+      );
+      return { statusCode, jsonBody };
+    };
+
+    const okUpdate = await runCardUpdate(200, { creditCard: { creditCardBrand: "VISA" }, nextDueDate: "2027-01-09" });
+    const declinedUpdate = await runCardUpdate(402, { errors: [{ code: "card_declined", description: "Card declined" }] });
+
+    if (
+      okUpdate.statusCode === 200 &&
+      okUpdate.jsonBody?.creditCard?.last4 === "1234" &&
+      declinedUpdate.statusCode === 402
+    ) {
+      console.log("  ✅ PASSOU: Atualização de cartão retornou 200 com last4=1234 e recusa do Asaas devolveu HTTP 402.");
+      passedTests++;
+    } else {
+      throw new Error(`  ❌ FALHA: ok=${JSON.stringify(okUpdate)}, declined=${JSON.stringify(declinedUpdate)}`);
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    (db as any).collection = originalDbCollection;
+    process.env.ASAAS_API_KEY = oldKeyForSubTest;
+  }
+
+  // -------------------------------------------------------------
+  // Teste 20: Bloqueio nas rotas novas (user, notification, admin coupons) e public /slots
+  // -------------------------------------------------------------
+  console.log("\n▶ Teste 20: Rotas de user, notification, admin/coupons e public/slots aplicam bloqueio corretamente");
+  const allRoutes20: Array<{ method: string; path: string; handlers: any[] }> = [];
+  const recorder20: any = ["get", "post", "put", "patch", "delete"].reduce((acc: any, method) => {
+    acc[method] = (path: string, ...handlers: any[]) => {
+      allRoutes20.push({ method: method.toUpperCase(), path, handlers });
+    };
+    return acc;
+  }, {});
+
+  setupUserRoutes(recorder20);
+  setupNotificationRoutes(recorder20);
+  setupAdminRoutes(recorder20);
+  setupPublicRoutes(recorder20);
+  setupBarbershopRoutes(recorder20);
+  setupPaymentRoutes(recorder20);
+
+  const newlyProtectedJwtRoutes = [
+    ["GET", "/api/users"],
+    ["POST", "/api/users"],
+    ["DELETE", "/api/users/me"],
+    ["DELETE", "/api/users/:id"],
+    ["PATCH", "/api/users/:id"],
+    ["PATCH", "/api/users/:id/password"],
+    ["POST", "/api/users/:id/regenerate-token"],
+    ["GET", "/api/notifications"],
+    ["POST", "/api/notifications/read-all"],
+    ["DELETE", "/api/notifications/all"],
+  ];
+  for (const [method, path] of newlyProtectedJwtRoutes) {
+    const r = allRoutes20.find((x) => x.method === method && x.path === path);
+    if (!r || !r.handlers.includes(authenticate) || !r.handlers.includes(requireActiveSubscription)) {
+      throw new Error(`  ❌ FALHA: Rota ${method} ${path} deveria usar authenticate + requireActiveSubscription.`);
+    }
+  }
+
+  const adminCouponRoutes = [
+    ["GET", "/api/admin/coupons"],
+    ["POST", "/api/admin/coupons"],
+    ["DELETE", "/api/admin/coupons/:code"],
+  ];
+  for (const [method, path] of adminCouponRoutes) {
+    const r = allRoutes20.find((x) => x.method === method && x.path === path);
+    if (!r || !r.handlers.includes(requireActiveSubscription)) {
+      throw new Error(`  ❌ FALHA: Rota ${method} ${path} deveria incluir requireActiveSubscription.`);
+    }
+  }
+
+  // Verifica bypass seguro para ADMIN_API_KEY
+  let adminBypassed = false;
+  requireActiveSubscription({ isAdminApiKey: true } as any, { status: () => ({ json: () => {} }) } as any, () => {
+    adminBypassed = true;
+  });
+  if (!adminBypassed) {
+    throw new Error("  ❌ FALHA: requireActiveSubscription deveria liberar chamada autenticada por ADMIN_API_KEY.");
+  }
+
+  // Verifica public /slots bloqueando barbearia vencida e liberando ativa/trial
+  const slotsRoute = allRoutes20.find((x) => x.method === "GET" && x.path === "/api/public/barber/:bookingToken/slots");
+  if (!slotsRoute) throw new Error("Rota pública /slots não registrada.");
+  const slotsHandler = slotsRoute.handlers[slotsRoute.handlers.length - 1];
+
+  const runPublicSlotsCheck = async (shopData: any) => {
+    (db as any).collection = (name: string) => {
+      if (name === "users") {
+        return {
+          where: () => ({
+            get: async () => ({
+              empty: false,
+              docs: [{ data: () => ({ id: "b1", barbershopId: "s1", role: "barber", email: "b@b.com" }) }],
+            }),
+          }),
+        };
+      }
+      if (name === "barbershops") {
+        return {
+          doc: () => ({
+            get: async () => ({ exists: true, data: () => shopData }),
+            collection: () => ({
+              doc: () => ({ get: async () => ({ exists: true, data: () => ({ duration: 30 }) }) }),
+              where: () => ({ where: () => ({ where: () => ({ where: () => ({ get: async () => ({ docs: [] }) }) }) }) }),
+            }),
+          }),
+        };
+      }
+      return originalDbCollection.call(db, name);
+    };
+
+    let code = 0;
+    await slotsHandler(
+      { params: { bookingToken: "tok" }, query: { date: "2026-12-10", serviceId: "svc1" } },
+      { status(c: number) { code = c; return this; }, json() { return this; } }
+    );
+    return code;
+  };
+
+  try {
+    const expiredSlotsCode = await runPublicSlotsCheck({ subscriptionStatus: "free_restricted", workingDays: "0,1,2,3,4,5,6" });
+    const trialExpiredSlotsCode = await runPublicSlotsCheck({ subscriptionStatus: "trial", trialEndsAt: pastDate.toISOString(), workingDays: "0,1,2,3,4,5,6" });
+    const activeSlotsCode = await runPublicSlotsCheck({ subscriptionStatus: "premium", workingDays: "" }); // closed day returns 200 json without needing appointments query
+    if (expiredSlotsCode !== 403 || trialExpiredSlotsCode !== 403 || activeSlotsCode !== 0) {
+      // res.json without res.status sets code=0 (express default 200)
+      throw new Error(`  ❌ FALHA: public/slots retornou expired=${expiredSlotsCode}, trialExpired=${trialExpiredSlotsCode}, activeStatusCall=${activeSlotsCode}`);
+    }
+    console.log("  ✅ PASSOU: user/notification/admin-coupons protegidos e public/slots devolve 403 apenas para barbearias sem acesso.");
+    passedTests++;
+  } finally {
+    (db as any).collection = originalDbCollection;
+  }
+
+  // Confirma que GET /api/barbershop/me e todas as rotas de payment.ts continuam abertas
+  const putCreditCardRoute = allRoutes20.find((x) => x.method === "PUT" && x.path === "/api/payments/subscription/credit-card");
+  if (!putCreditCardRoute || putCreditCardRoute.handlers.includes(requireActiveSubscription)) {
+    throw new Error("  ❌ FALHA: PUT /api/payments/subscription/credit-card deve permanecer acessível sem bloqueio de assinatura.");
+  }
+
   console.log("\n=============================================================");
-  console.log(`   SUCESSO TOTAL: ${passedTests}/16 TESTES PASSARAM COM ÊXITO!   `);
+  console.log(`   SUCESSO TOTAL: ${passedTests}/20 TESTES PASSARAM COM ÊXITO!   `);
   console.log("=============================================================\n");
 }

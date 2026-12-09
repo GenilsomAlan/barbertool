@@ -1,11 +1,11 @@
 import { Express, Response } from "express";
-import { authenticate, AuthRequest } from "../auth.ts";
+import { authenticate, requireActiveSubscription, AuthRequest } from "../auth.ts";
 import { db } from "../db.ts";
 import { v4 as uuidv4 } from "uuid";
 
 export function setupNotificationRoutes(app: Express) {
   // List notifications
-  app.get("/api/notifications", authenticate, async (req: AuthRequest, res: Response) => {
+  app.get("/api/notifications", authenticate, requireActiveSubscription, async (req: AuthRequest, res: Response) => {
     try {
       const snapshot = await db.collection("barbershops")
         .doc(req.user?.barbershopId!)
@@ -23,7 +23,7 @@ export function setupNotificationRoutes(app: Express) {
   });
 
   // Mark all as read
-  app.post("/api/notifications/read-all", authenticate, async (req: AuthRequest, res: Response) => {
+  app.post("/api/notifications/read-all", authenticate, requireActiveSubscription, async (req: AuthRequest, res: Response) => {
     try {
       const snapshot = await db.collection("barbershops")
         .doc(req.user?.barbershopId!)
@@ -45,7 +45,7 @@ export function setupNotificationRoutes(app: Express) {
   });
 
   // Delete all notifications
-  app.delete("/api/notifications/all", authenticate, async (req: AuthRequest, res: Response) => {
+  app.delete("/api/notifications/all", authenticate, requireActiveSubscription, async (req: AuthRequest, res: Response) => {
     try {
       const snapshot = await db.collection("barbershops")
         .doc(req.user?.barbershopId!)

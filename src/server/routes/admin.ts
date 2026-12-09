@@ -1,5 +1,6 @@
 import { Express, Request, Response } from "express";
 import { db } from "../db.ts";
+import { requireActiveSubscription } from "../auth.ts";
 
 function authenticateAdmin(req: Request, res: Response, next: () => void) {
   const expectedKey = process.env.ADMIN_API_KEY || "barbertool_fallback_key_2026";
@@ -31,6 +32,7 @@ function authenticateAdmin(req: Request, res: Response, next: () => void) {
     });
   }
 
+  (req as any).isAdminApiKey = true;
   next();
 }
 
@@ -161,7 +163,7 @@ export function setupAdminRoutes(app: Express) {
   });
 
   // 1. List Dynamic Coupons
-  app.get("/api/admin/coupons", authenticateAdmin, async (req: Request, res: Response) => {
+  app.get("/api/admin/coupons", authenticateAdmin, requireActiveSubscription, async (req: Request, res: Response) => {
     try {
       const couponsSnapshot = await db.collection("coupons").get();
       const barbershopsSnapshot = await db.collection("barbershops").get();
@@ -192,7 +194,7 @@ export function setupAdminRoutes(app: Express) {
   });
 
   // 2. Create/Update Coupon
-  app.post("/api/admin/coupons", authenticateAdmin, async (req: Request, res: Response) => {
+  app.post("/api/admin/coupons", authenticateAdmin, requireActiveSubscription, async (req: Request, res: Response) => {
     try {
       const { code, discountPercent } = req.body;
 
@@ -229,7 +231,7 @@ export function setupAdminRoutes(app: Express) {
   });
 
   // 3. Delete Coupon
-  app.delete("/api/admin/coupons/:code", authenticateAdmin, async (req: Request, res: Response) => {
+  app.delete("/api/admin/coupons/:code", authenticateAdmin, requireActiveSubscription, async (req: Request, res: Response) => {
     try {
       const code = req.params.code.trim().toUpperCase();
       if (!code) {

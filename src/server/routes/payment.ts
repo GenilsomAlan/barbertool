@@ -4,6 +4,7 @@ import {
   PLAN_VALUE,
   createOrGetAsaasCustomer,
   createMonthlyCreditCardSubscription,
+  updateSubscriptionCreditCard,
   getSubscriptionDetails,
   cancelAsaasSubscription,
   validateAsaasWebhookToken,
@@ -161,6 +162,52 @@ export function setupPaymentRoutes(app: Express) {
       return res.status(500).json({
         success: false,
         error: err.message || "Falha ao consultar detalhes da assinatura.",
+      });
+    }
+  });
+
+  /**
+   * 4.5. Atualizar Cartão de Crédito de Assinatura Existente
+   * Utiliza PUT /subscriptions/{id}/creditCard no Asaas sem gerar cobrança duplicada.
+   */
+  app.put("/api/payments/subscription/credit-card", authenticate, async (req: AuthRequest, res: Response) => {
+    const barbershopId = req.user?.barbershopId;
+    if (!barbershopId) {
+      return res.status(400).json({ success: false, error: "Sessão inválida: Barbearia não informada." });
+    }
+
+    const { creditCard, creditCardHolderInfo } = req.body || {};
+    if (!creditCard || !creditCardHolderInfo) {
+      return res.status(400).json({
+        success: false,
+        error: "Parâmetros obrigatórios ausentes: 'creditCard' e 'creditCardHolderInfo' devem ser informados.",
+      });
+    }
+
+    const clientIp = (req.headers["x-forwarded-for"] as string)?.split(",")[0] || req.socket.remoteAddress || "127.0.0.1";
+
+    try {
+      const result = await updateSubscriptionCreditCard(
+        barbershopId,
+        { creditCard, creditCardHolderInfo },
+        clientIp
+      );
+      return res.status(200).json(result);
+    } catch (err: any) {
+      console.error(`[Payment Route] Erro ao atualizar cartão da barbearia ${barbershopId}:`, err.message);
+
+      const isCardAuthError =
+        err?.status === 402 ||
+        Boolean(
+          err?.asaasErrors?.some((e: any) =>
+            /cartão|transação|autorizad|cvv|saldo|recusad/i.test(e?.description || e?.code || "")
+          )
+        );
+
+      return res.status(isCardAuthError ? 402 : 400).json({
+        success: false,
+        error: err?.message || "Falha na autorização do cartão de crédito no Asaas.",
+        details: err?.asaasErrors || [],
       });
     }
   });

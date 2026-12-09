@@ -152,6 +152,25 @@ export const api = {
       };
     }) => fetchApi("/payments/asaas/subscription", { method: "POST", body: JSON.stringify(data) }),
     getSubscription: () => fetchApi("/payments/subscription"),
+    updateCreditCard: (data: {
+      creditCard: {
+        holderName: string;
+        number: string;
+        expiryMonth: string;
+        expiryYear: string;
+        ccv: string;
+      };
+      creditCardHolderInfo: {
+        name: string;
+        email: string;
+        cpfCnpj: string;
+        postalCode: string;
+        addressNumber: string;
+        phone: string;
+        mobilePhone?: string;
+        addressComplement?: string;
+      };
+    }) => fetchApi("/payments/subscription/credit-card", { method: "PUT", body: JSON.stringify(data) }),
     cancel: () => fetchApi("/payments/subscription/cancel", { method: "POST" }),
   },
   customers: {
