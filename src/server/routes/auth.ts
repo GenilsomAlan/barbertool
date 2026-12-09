@@ -12,7 +12,6 @@ const VALID_COUPONS: Record<string, number> = {
   "VIP50": 50,
   "FREE100": 100,
   "MESTRE20": 20,
-  "FREEFV": 100,
 };
 
 const registerSchema = z.object({
@@ -189,8 +188,11 @@ export function setupAuthRoutes(app: Express) {
 
       let appliedCoupon = null;
       let discountPercent = null;
-      if (req.body.coupon) {
+      if (req.body.coupon && typeof req.body.coupon === "string" && req.body.coupon.trim()) {
         const uppercaseCoupon = req.body.coupon.trim().toUpperCase();
+        if (uppercaseCoupon === "FREEFV") {
+          return res.status(400).json({ error: "Cupom inválido ou expirado." });
+        }
         const couponDoc = await db.collection("coupons").doc(uppercaseCoupon).get();
         if (couponDoc.exists) {
           appliedCoupon = uppercaseCoupon;
@@ -198,10 +200,10 @@ export function setupAuthRoutes(app: Express) {
         } else if (VALID_COUPONS[uppercaseCoupon] !== undefined) {
           appliedCoupon = uppercaseCoupon;
           discountPercent = VALID_COUPONS[uppercaseCoupon];
+        } else {
+          return res.status(400).json({ error: "Cupom inválido ou expirado." });
         }
       }
-
-      const isLifetimeFree = appliedCoupon === "FREEFV";
 
       const barbershopData = {
         id: barbershopId,
@@ -209,7 +211,7 @@ export function setupAuthRoutes(app: Express) {
         slug: finalSlug,
         phone: phone || null,
         email,
-        subscriptionStatus: isLifetimeFree ? "premium" : "trial",
+        subscriptionStatus: "trial",
         trialEndsAt: trialEndsAt.toISOString(),
         createdAt: now.toISOString(),
         primaryColor: "#000000",
@@ -257,6 +259,13 @@ export function setupAuthRoutes(app: Express) {
   app.get("/api/auth/verify-coupon/:code", async (req: Request, res: Response) => {
     try {
       const code = req.params.code.trim().toUpperCase();
+      if (code === "FREEFV") {
+        return res.status(404).json({
+          valid: false,
+          error: "Cupom inválido ou expirado."
+        });
+      }
+
       const couponDoc = await db.collection("coupons").doc(code).get();
       if (couponDoc.exists) {
         return res.json({

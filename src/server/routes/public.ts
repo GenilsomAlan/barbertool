@@ -87,6 +87,7 @@ export function setupPublicRoutes(app: Express) {
           subscriptionStatus: barbershop?.subscriptionStatus,
           trialEndsAt: barbershop?.trialEndsAt ?? null,
           appliedCoupon: barbershop?.appliedCoupon ?? null,
+          isLifetimeFree: barbershop?.isLifetimeFree === true,
         })
       ) {
         return res.status(403).json({ error: "Agendamentos online desativados para esta barbearia por falta de pagamento." });
@@ -163,6 +164,7 @@ export function setupPublicRoutes(app: Express) {
           subscriptionStatus: shop?.subscriptionStatus,
           trialEndsAt: shop?.trialEndsAt ?? null,
           appliedCoupon: shop?.appliedCoupon ?? null,
+          isLifetimeFree: shop?.isLifetimeFree === true,
         })
       ) {
         return res.status(403).json({ error: "Agendamentos online desativados para esta barbearia por falta de pagamento." });
@@ -289,6 +291,7 @@ export function setupPublicRoutes(app: Express) {
           subscriptionStatus: shop?.subscriptionStatus,
           trialEndsAt: shop?.trialEndsAt ?? null,
           appliedCoupon: shop?.appliedCoupon ?? null,
+          isLifetimeFree: shop?.isLifetimeFree === true,
         })
       ) {
         return res.status(403).json({ error: "Agendamentos online desativados para esta barbearia por falta de pagamento." });

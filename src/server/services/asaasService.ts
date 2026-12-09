@@ -599,6 +599,7 @@ export async function getSubscriptionDetails(barbershopId: string) {
     asaasCustomerId: barbershop.asaasCustomerId || null,
     asaasLiveStatus,
     lastPaymentStatus: barbershop.lastPaymentStatus || null,
+    isLifetimeFree: barbershop.isLifetimeFree === true,
   };
 }
 

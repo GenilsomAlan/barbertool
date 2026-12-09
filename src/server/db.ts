@@ -172,15 +172,15 @@ export async function initDb() {
     await db.collection("_health").doc("check").set({ lastPing: new Date().toISOString() });
     console.log("Firestore connectivity test successful.");
 
-    // Proactively find and upgrade any existing shops that registered with the "FREEFV" coupon
-    const shopsWithCoupon = await db.collection("barbershops")
-      .where("appliedCoupon", "==", "FREEFV")
+    // Proactively ensure any barbershop marked with isLifetimeFree: true stays on 'premium'
+    const lifetimeShops = await db.collection("barbershops")
+      .where("isLifetimeFree", "==", true)
       .get();
     
-    for (const shopDoc of shopsWithCoupon.docs) {
+    for (const shopDoc of lifetimeShops.docs) {
       const data = shopDoc.data();
       if (data?.subscriptionStatus !== "premium") {
-        console.info(`[Migration] Proactively upgrading barbershop ID: ${shopDoc.id} (${data?.name || "unnamed"}) to 'premium' due to lifetime FREEFV coupon.`);
+        console.info(`[Migration] Ensuring barbershop ID: ${shopDoc.id} (${data?.name || "unnamed"}) stays 'premium' due to isLifetimeFree=true.`);
         await shopDoc.ref.update({ subscriptionStatus: "premium" });
       }
     }

@@ -12,7 +12,7 @@ type Tab = "painel" | "agenda" | "clientes" | "unidade" | "config" | "tutorial";
 
 function isBarbershopAccessBlocked(barbershop: any): boolean {
   if (!barbershop) return false;
-  if (barbershop.appliedCoupon?.toUpperCase() === "FREEFV") return false;
+  if (barbershop.isLifetimeFree === true) return false;
 
   const status = barbershop.subscriptionStatus || "trial";
   if (status === "premium" || status === "active") return false;

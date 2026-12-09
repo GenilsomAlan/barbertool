@@ -16,12 +16,13 @@ export interface AuthRequest extends Request {
     subscriptionStatus?: string;
     trialEndsAt?: string | null;
     appliedCoupon?: string | null;
+    isLifetimeFree?: boolean;
   };
 }
 
 export function isSubscriptionAccessBlocked(user?: AuthRequest["user"]): boolean {
   if (!user) return true;
-  if (user.appliedCoupon?.toUpperCase() === "FREEFV") return false;
+  if (user.isLifetimeFree === true) return false;
 
   const status = user.subscriptionStatus || "trial";
   if (status === "premium" || status === "active") return false;
@@ -84,9 +85,10 @@ export async function authenticate(req: AuthRequest, res: Response, next: NextFu
 
     const barbershop = shopDoc.data();
     let currentStatus = barbershop?.subscriptionStatus || "trial";
+    const isLifetimeFree = barbershop?.isLifetimeFree === true;
 
-    // Support lifetime free premium access for users with FREEFV coupon
-    if (barbershop?.appliedCoupon?.toUpperCase() === "FREEFV") {
+    // Support lifetime free premium access exclusively via barbershop.isLifetimeFree === true
+    if (isLifetimeFree) {
       if (currentStatus !== "premium") {
         await shopRef.update({ subscriptionStatus: "premium" });
         currentStatus = "premium";
@@ -105,6 +107,7 @@ export async function authenticate(req: AuthRequest, res: Response, next: NextFu
       subscriptionStatus: currentStatus,
       trialEndsAt: barbershop?.trialEndsAt ?? null,
       appliedCoupon: barbershop?.appliedCoupon ?? null,
+      isLifetimeFree,
     };
     next();
   } catch (err: any) {

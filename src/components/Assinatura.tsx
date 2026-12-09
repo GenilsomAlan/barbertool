@@ -198,7 +198,7 @@ export default function Assinatura({ barbershop, onUpdate }: AssinaturaProps) {
 
   const trialDaysRemaining = getTrialDaysRemaining();
   const subscriptionStatus = subscriptionInfo?.status || barbershop?.subscriptionStatus || "trial";
-  const isLifetimeFree = barbershop?.appliedCoupon?.toUpperCase() === "FREEFV";
+  const isLifetimeFree = barbershop?.isLifetimeFree === true || subscriptionInfo?.isLifetimeFree === true;
 
   const isTrialActuallyActive =
     subscriptionStatus === "trial" &&
@@ -422,7 +422,7 @@ export default function Assinatura({ barbershop, onUpdate }: AssinaturaProps) {
   const getStatusMeta = () => {
     if (isLifetimeFree) {
       return {
-        label: "Acesso Premium Vitalício (Cupom FREEFV)",
+        label: "Acesso Premium Vitalício",
         tone: "emerald" as const,
         icon: <ShieldCheck size={16} className="text-emerald-600 shrink-0" />,
       };
@@ -513,10 +513,10 @@ export default function Assinatura({ barbershop, onUpdate }: AssinaturaProps) {
               <ShieldCheck size={20} className="text-emerald-700 shrink-0 mt-0.5" />
               <div className="space-y-1">
                 <h4 className="text-sm font-semibold text-emerald-950">
-                  Acesso Premium Liberado via Cupom
+                  Acesso Premium Vitalício
                 </h4>
                 <p className="text-xs text-emerald-800 leading-relaxed">
-                  Sua barbearia possui acesso completo ativo por meio do cupom promocional aplicado, sem necessidade de cobrança mensal no cartão.
+                  Sua barbearia possui acesso completo vitalício ativo, sem necessidade de cobrança mensal no cartão.
                 </p>
               </div>
             </div>
@@ -634,7 +634,7 @@ export default function Assinatura({ barbershop, onUpdate }: AssinaturaProps) {
                 </dt>
                 <dd className="font-semibold text-neutral-900 tabular-nums text-right">
                   {isLifetimeFree
-                    ? "Isento (Cupom)"
+                    ? "Isento (Vitalício)"
                     : hasLinkedActiveSubscription
                     ? formatDate(nextDueDateRaw)
                     : formatDate(trialEndsAtRaw)}
@@ -657,7 +657,7 @@ export default function Assinatura({ barbershop, onUpdate }: AssinaturaProps) {
                 </div>
               ) : isLifetimeFree ? (
                 <p className="text-sm text-neutral-600 leading-relaxed">
-                  Nenhum método de pagamento necessário enquanto o cupom promocional estiver ativo.
+                  Nenhum método de pagamento necessário — sua conta possui acesso vitalício gratuito.
                 </p>
               ) : hasLinkedActiveSubscription ? (
                 <div className="space-y-4">

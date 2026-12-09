@@ -22,6 +22,7 @@ import { setupUserRoutes } from "../server/routes/user.ts";
 import { setupNotificationRoutes } from "../server/routes/notification.ts";
 import { setupAdminRoutes } from "../server/routes/admin.ts";
 import { setupPublicRoutes } from "../server/routes/public.ts";
+import { setupAuthRoutes } from "../server/routes/auth.ts";
 import {
   authenticate,
   requireActiveSubscription,
@@ -699,12 +700,22 @@ export async function runAsaasPhase1Tests() {
     throw new Error("  ❌ FALHA: Trial vencido deveria estar bloqueado.");
   }
 
-  // Contas liberadas: premium, active, trial válido e cupom FREEFV
+  // appliedCoupon: "FREEFV" sozinho NÃO libera acesso se a conta estiver bloqueada/vencida
+  for (const blockedLegacyUser of [
+    { id: "u_legacy_1", email: "l1@b.com", role: "admin", barbershopId: "b1", subscriptionStatus: "free_restricted", appliedCoupon: "FREEFV" },
+    { id: "u_legacy_2", email: "l2@b.com", role: "admin", barbershopId: "b1", subscriptionStatus: "trial", trialEndsAt: pastDate.toISOString(), appliedCoupon: "FREEFV" },
+  ]) {
+    if (!isSubscriptionAccessBlocked(blockedLegacyUser as any)) {
+      throw new Error("  ❌ FALHA: appliedCoupon='FREEFV' sem isLifetimeFree=true NÃO deveria liberar acesso.");
+    }
+  }
+
+  // Contas liberadas: premium, active, trial válido e isLifetimeFree=true (ex.: Marco Tulio)
   const allowedUsers = [
     { id: "u1", email: "u@b.com", role: "admin", barbershopId: "b1", subscriptionStatus: "premium" },
     { id: "u1", email: "u@b.com", role: "admin", barbershopId: "b1", subscriptionStatus: "active" },
     { id: "u1", email: "u@b.com", role: "admin", barbershopId: "b1", subscriptionStatus: "trial", trialEndsAt: futureDate.toISOString() },
-    { id: "u1", email: "u@b.com", role: "admin", barbershopId: "b1", subscriptionStatus: "free_restricted", appliedCoupon: "FREEFV" },
+    { id: "u1", email: "u@b.com", role: "admin", barbershopId: "b1", subscriptionStatus: "free_restricted", isLifetimeFree: true },
   ];
   for (const user of allowedUsers) {
     let nextCalled = false;
@@ -725,10 +736,10 @@ export async function runAsaasPhase1Tests() {
       }
     );
     if (!nextCalled || statusCode !== 0) {
-      throw new Error(`  ❌ FALHA: Usuário '${user.subscriptionStatus}' (cupom=${(user as any).appliedCoupon || "-"}) deveria ter acesso liberado.`);
+      throw new Error(`  ❌ FALHA: Usuário '${user.subscriptionStatus}' (isLifetimeFree=${Boolean((user as any).isLifetimeFree)}) deveria ter acesso liberado.`);
     }
   }
-  console.log("  ✅ PASSOU: requireActiveSubscription bloqueou free_restricted/payment_failed/past_due/cancelled/trial vencido e liberou premium/active/trial/FREEFV.");
+  console.log("  ✅ PASSOU: requireActiveSubscription bloqueou free_restricted/payment_failed/past_due/cancelled/trial vencido (inclusive com appliedCoupon=FREEFV) e liberou premium/active/trial/isLifetimeFree=true.");
   passedTests++;
 
   // -------------------------------------------------------------
@@ -1128,7 +1139,134 @@ export async function runAsaasPhase1Tests() {
     throw new Error("  ❌ FALHA: PUT /api/payments/subscription/credit-card deve permanecer acessível sem bloqueio de assinatura.");
   }
 
+  // -------------------------------------------------------------
+  // Teste 21: Descontinuação do cupom FREEFV em verify-coupon, register e PATCH /api/barbershop
+  // -------------------------------------------------------------
+  console.log("\n▶ Teste 21: Cupom FREEFV é rejeitado em verify-coupon, register e PATCH /api/barbershop");
+  const authAndShopRoutes: Array<{ method: string; path: string; handlers: any[] }> = [];
+  const recorder21: any = ["get", "post", "put", "patch", "delete"].reduce((acc: any, method) => {
+    acc[method] = (path: string, ...handlers: any[]) => {
+      authAndShopRoutes.push({ method: method.toUpperCase(), path, handlers });
+    };
+    return acc;
+  }, {});
+  setupAuthRoutes(recorder21);
+  setupBarbershopRoutes(recorder21);
+
+  const verifyCouponHandler = authAndShopRoutes.find((r) => r.method === "GET" && r.path === "/api/auth/verify-coupon/:code")?.handlers.at(-1);
+  const registerHandler = authAndShopRoutes.find((r) => r.method === "POST" && r.path === "/api/auth/register")?.handlers.at(-1);
+  const patchShopHandler = authAndShopRoutes.find((r) => r.method === "PATCH" && r.path === "/api/barbershop")?.handlers.at(-1);
+
+  if (!verifyCouponHandler || !registerHandler || !patchShopHandler) {
+    throw new Error("  ❌ FALHA: Handlers de auth/barbershop não encontrados para teste 21.");
+  }
+
+  let savedShopOnReg: any = null;
+  (db as any).collection = (name: string) => {
+    if (name === "coupons") {
+      return {
+        doc: (id: string) => ({
+          get: async () => (id === "FREEFV" ? { exists: true, data: () => ({ discountPercent: 100 }) } : { exists: false }),
+        }),
+      };
+    }
+    if (name === "email_verifications") {
+      return {
+        doc: () => ({
+          get: async () => ({
+            exists: true,
+            data: () => ({ code: "123456", expiresAt: new Date(Date.now() + 60000).toISOString() }),
+            ref: { delete: async () => {} },
+          }),
+        }),
+      };
+    }
+    if (name === "users") {
+      return {
+        where: () => ({ get: async () => ({ empty: true, docs: [] }) }),
+        doc: () => ({ set: async () => {} }),
+      };
+    }
+    if (name === "barbershops") {
+      return {
+        where: () => ({ get: async () => ({ empty: true, docs: [] }) }),
+        doc: () => ({
+          set: async (data: any) => { savedShopOnReg = data; },
+          update: async () => {},
+          get: async () => ({ exists: true, data: () => ({}) }),
+        }),
+      };
+    }
+    return originalDbCollection.call(db, name);
+  };
+
+  try {
+    // 1) verify-coupon/FREEFV deve retornar 404 mesmo se existir doc coupons/FREEFV no Firestore
+    let verifyCodeStatus = 0;
+    let verifyCodeBody: any = null;
+    await verifyCouponHandler(
+      { params: { code: "freefv" } },
+      { status(c: number) { verifyCodeStatus = c; return this; }, json(b: any) { verifyCodeBody = b; return this; } }
+    );
+    if (verifyCodeStatus !== 404 || verifyCodeBody?.valid !== false) {
+      throw new Error(`  ❌ FALHA: GET /api/auth/verify-coupon/FREEFV deveria devolver 404, devolveu ${verifyCodeStatus}`);
+    }
+
+    // 2) POST /api/auth/register com coupon=FREEFV deve retornar 400 e não criar barbearia
+    let regFreefvStatus = 0;
+    await registerHandler(
+      {
+        body: {
+          barbershopName: "Teste Freefv",
+          adminName: "Tester",
+          email: "freefv_test@example.com",
+          password: "password123",
+          coupon: "FREEFV",
+          code: "123456",
+        },
+      },
+      { status(c: number) { regFreefvStatus = c; return this; }, json() { return this; } }
+    );
+    if (regFreefvStatus !== 400 || savedShopOnReg !== null) {
+      throw new Error(`  ❌ FALHA: Register com FREEFV deveria devolver 400 sem salvar barbearia (status=${regFreefvStatus}).`);
+    }
+
+    // 3) POST /api/auth/register com outro cupom válido deve criar como trial (nunca premium/isLifetimeFree)
+    let regValidStatus = 0;
+    await registerHandler(
+      {
+        body: {
+          barbershopName: "Teste Desconto",
+          adminName: "Tester",
+          email: "desc10_test@example.com",
+          password: "password123",
+          coupon: "DESCONTO10",
+          code: "123456",
+        },
+      },
+      { status(c: number) { regValidStatus = c; return this; }, json() { return this; } }
+    );
+    if (regValidStatus !== 201 || savedShopOnReg?.subscriptionStatus !== "trial" || savedShopOnReg?.isLifetimeFree === true) {
+      throw new Error(`  ❌ FALHA: Register com cupom válido deveria iniciar como trial sem isLifetimeFree (status=${regValidStatus}, shop=${JSON.stringify(savedShopOnReg)}).`);
+    }
+
+    // 4) PATCH /api/barbershop com couponCode=FREEFV deve devolver 400
+    let patchFreefvStatus = 0;
+    await patchShopHandler(
+      { user: { barbershopId: "s_test" }, body: { couponCode: "FREEFV" } },
+      { status(c: number) { patchFreefvStatus = c; return this; }, json() { return this; } }
+    );
+    if (patchFreefvStatus !== 400) {
+      throw new Error(`  ❌ FALHA: PATCH /api/barbershop com couponCode=FREEFV deveria devolver 400, devolveu ${patchFreefvStatus}.`);
+    }
+
+    console.log("  ✅ PASSOU: FREEFV rejeitado em verify-coupon (404), register (400) e PATCH /api/barbershop (400).");
+    passedTests++;
+  } finally {
+    (db as any).collection = originalDbCollection;
+  }
+
   console.log("\n=============================================================");
-  console.log(`   SUCESSO TOTAL: ${passedTests}/20 TESTES PASSARAM COM ÊXITO!   `);
+  console.log(`   SUCESSO TOTAL: ${passedTests}/21 TESTES PASSARAM COM ÊXITO!   `);
   console.log("=============================================================\n");
 }
