@@ -1,28 +1,60 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../services/api.ts";
-import { LogOut, Scissors, LayoutDashboard, Calendar, Users, Settings, Building2, Menu, X } from "lucide-react";
+import { LogOut, Scissors, LayoutDashboard, Calendar, Users, Settings, Building2, Menu, X, BookOpen, Lock } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import Agenda from "../components/Agenda.tsx";
 import Clientes from "../components/Clientes.tsx";
 import Painel from "../components/Painel.tsx";
 import Configuracoes from "../components/Configuracoes.tsx";
 import Tutorial from "../components/Tutorial.tsx";
-import { BookOpen } from "lucide-react";
 
 type Tab = "painel" | "agenda" | "clientes" | "unidade" | "config" | "tutorial";
+
+function isBarbershopAccessBlocked(barbershop: any): boolean {
+  if (!barbershop) return false;
+  if (barbershop.appliedCoupon?.toUpperCase() === "FREEFV") return false;
+
+  const status = barbershop.subscriptionStatus || "trial";
+  if (status === "premium" || status === "active") return false;
+
+  if (status === "trial") {
+    if (!barbershop.trialEndsAt) return false;
+    const trialEndMs = new Date(barbershop.trialEndsAt).getTime();
+    return !Number.isNaN(trialEndMs) && Date.now() > trialEndMs;
+  }
+
+  // free_restricted, payment_failed, past_due, cancelled, etc.
+  return true;
+}
 
 export default function Dashboard({ onLogout }: { onLogout: () => void }) {
   const [barbershop, setBarbershop] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<Tab>("painel");
+  const [configSubTab, setConfigSubTab] = useState<"perfil" | "assinatura" | undefined>(undefined);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+
+  const isSubscriptionBlocked = isBarbershopAccessBlocked(barbershop);
 
   useEffect(() => {
     api.barbershop.me()
-      .then(setBarbershop)
+      .then((data) => {
+        setBarbershop(data);
+        if (isBarbershopAccessBlocked(data)) {
+          setActiveTab("config");
+          setConfigSubTab("assinatura");
+        }
+      })
       .catch(console.error)
       .finally(() => setLoading(false));
   }, []);
+
+  useEffect(() => {
+    if (isSubscriptionBlocked) {
+      setActiveTab("config");
+      setConfigSubTab("assinatura");
+    }
+  }, [isSubscriptionBlocked]);
 
   if (loading) return (
     <div className="min-h-screen flex items-center justify-center bg-neutral-50 font-sans">
@@ -47,18 +79,51 @@ export default function Dashboard({ onLogout }: { onLogout: () => void }) {
   const secondaryColor = barbershop?.secondaryColor || "#ffffff";
 
   const toggleTab = (tab: Tab) => {
+    if (isSubscriptionBlocked && tab !== "config") {
+      setActiveTab("config");
+      setConfigSubTab("assinatura");
+      setIsMobileMenuOpen(false);
+      return;
+    }
+    if (tab !== "config") {
+      setConfigSubTab(undefined);
+    }
     setActiveTab(tab);
     setIsMobileMenuOpen(false);
   };
 
+  const navigateToSubscription = () => {
+    setConfigSubTab("assinatura");
+    setActiveTab("config");
+    setIsMobileMenuOpen(false);
+  };
+
   const renderContent = () => {
+    if (isSubscriptionBlocked) {
+      return (
+        <Configuracoes
+          barbershop={barbershop}
+          onUpdate={refreshBarbershop}
+          initialSubTab="assinatura"
+          subscriptionBlocked={true}
+        />
+      );
+    }
+
     switch (activeTab) {
       case "agenda":
         return <Agenda primaryColor={primaryColor} secondaryColor={secondaryColor} />;
       case "clientes":
         return <Clientes primaryColor={primaryColor} secondaryColor={secondaryColor} />;
       case "config":
-        return <Configuracoes barbershop={barbershop} onUpdate={refreshBarbershop} />;
+        return (
+          <Configuracoes
+            barbershop={barbershop}
+            onUpdate={refreshBarbershop}
+            initialSubTab={configSubTab}
+            subscriptionBlocked={false}
+          />
+        );
       case "tutorial":
         return <Tutorial primaryColor={primaryColor} secondaryColor={secondaryColor} />;
       case "unidade":
@@ -76,6 +141,7 @@ export default function Dashboard({ onLogout }: { onLogout: () => void }) {
           primaryColor={primaryColor} 
           secondaryColor={secondaryColor} 
           subscriptionStatus={barbershop?.subscriptionStatus || 'trial'} 
+          onNavigateToSubscription={navigateToSubscription}
         />;
     }
   };
@@ -85,7 +151,7 @@ export default function Dashboard({ onLogout }: { onLogout: () => void }) {
     { id: "agenda", icon: <Calendar size={18} />, label: "Agenda" },
     { id: "clientes", icon: <Users size={18} />, label: "Clientes" },
     { id: "unidade", icon: <Building2 size={18} />, label: "Unidade" },
-    { id: "config", icon: <Settings size={18} />, label: "Configurações" },
+    { id: "config", icon: <Settings size={18} />, label: isSubscriptionBlocked ? "Assinatura" : "Configurações" },
     { id: "tutorial", icon: <BookOpen size={18} />, label: "Tutorial" },
   ];
 
@@ -111,17 +177,21 @@ export default function Dashboard({ onLogout }: { onLogout: () => void }) {
           </div>
 
           <nav className="space-y-1">
-            {navItems.map((item) => (
-              <NavItem 
-                key={item.id}
-                icon={item.icon} 
-                label={item.label} 
-                active={activeTab === item.id} 
-                onClick={() => toggleTab(item.id as Tab)}
-                primaryColor={primaryColor}
-                secondaryColor={secondaryColor}
-              />
-            ))}
+            {navItems.map((item) => {
+              const locked = isSubscriptionBlocked && item.id !== "config";
+              return (
+                <NavItem 
+                  key={item.id}
+                  icon={item.icon} 
+                  label={item.label} 
+                  active={activeTab === item.id} 
+                  locked={locked}
+                  onClick={() => toggleTab(item.id as Tab)}
+                  primaryColor={primaryColor}
+                  secondaryColor={secondaryColor}
+                />
+              );
+            })}
           </nav>
         </div>
 
@@ -176,17 +246,21 @@ export default function Dashboard({ onLogout }: { onLogout: () => void }) {
               </div>
 
               <nav className="space-y-1">
-                {navItems.map((item) => (
-                  <NavItem 
-                    key={item.id}
-                    icon={item.icon} 
-                    label={item.label} 
-                    active={activeTab === item.id} 
-                    onClick={() => toggleTab(item.id as Tab)}
-                    primaryColor={primaryColor}
-                    secondaryColor={secondaryColor}
-                  />
-                ))}
+                {navItems.map((item) => {
+                  const locked = isSubscriptionBlocked && item.id !== "config";
+                  return (
+                    <NavItem 
+                      key={item.id}
+                      icon={item.icon} 
+                      label={item.label} 
+                      active={activeTab === item.id} 
+                      locked={locked}
+                      onClick={() => toggleTab(item.id as Tab)}
+                      primaryColor={primaryColor}
+                      secondaryColor={secondaryColor}
+                    />
+                  );
+                })}
               </nav>
             </div>
 
@@ -216,7 +290,9 @@ export default function Dashboard({ onLogout }: { onLogout: () => void }) {
             >
               <Menu size={20} className="text-neutral-600" />
             </button>
-            <h2 className="font-bold text-neutral-800 capitalize tracking-tight text-lg">{activeTab}</h2>
+            <h2 className="font-bold text-neutral-800 capitalize tracking-tight text-lg">
+              {isSubscriptionBlocked ? "Assinatura" : activeTab}
+            </h2>
           </div>
           <div className="flex items-center gap-3 md:gap-4">
             <div className="text-right hidden sm:block">
@@ -248,17 +324,24 @@ export default function Dashboard({ onLogout }: { onLogout: () => void }) {
   );
 }
 
-const NavItem: React.FC<{ icon: React.ReactNode, label: string, active?: boolean, onClick: () => void, primaryColor: string, secondaryColor: string }> = ({ icon, label, active = false, onClick, primaryColor, secondaryColor }) => {
+const NavItem: React.FC<{ icon: React.ReactNode, label: string, active?: boolean, locked?: boolean, onClick: () => void, primaryColor: string, secondaryColor: string }> = ({ icon, label, active = false, locked = false, onClick, primaryColor, secondaryColor }) => {
   return (
     <button 
       onClick={onClick}
-      className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition-all ${
-        active ? "shadow-md shadow-neutral-900/10" : "text-neutral-500 hover:bg-neutral-50 hover:text-neutral-900"
+      className={`w-full flex items-center justify-between gap-3 px-4 py-3 rounded-xl text-sm font-bold transition-all ${
+        active
+          ? "shadow-md shadow-neutral-900/10"
+          : locked
+          ? "text-neutral-300 hover:bg-neutral-50 cursor-not-allowed"
+          : "text-neutral-500 hover:bg-neutral-50 hover:text-neutral-900"
       }`}
       style={active ? { backgroundColor: primaryColor, color: secondaryColor } : {}}
     >
-      {icon}
-      {label}
+      <span className="flex items-center gap-3">
+        {icon}
+        {label}
+      </span>
+      {locked && <Lock size={14} className="text-neutral-300 shrink-0" />}
     </button>
   );
 }

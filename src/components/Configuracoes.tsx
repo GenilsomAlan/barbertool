@@ -5,7 +5,19 @@ import { motion, AnimatePresence } from "motion/react";
 import { formatPhone, isValidPhone } from "../utils/phone";
 import Assinatura from "./Assinatura";
 
-export default function Configuracoes({ barbershop: initialBarbershop, onUpdate }: { barbershop?: any; onUpdate?: (updatedData?: any) => void }) {
+type ConfigSubTab = "perfil" | "agenda" | "servicos" | "acesso" | "personalizacao" | "assinatura";
+
+export default function Configuracoes({
+  barbershop: initialBarbershop,
+  onUpdate,
+  initialSubTab,
+  subscriptionBlocked = false,
+}: {
+  barbershop?: any;
+  onUpdate?: (updatedData?: any) => void;
+  initialSubTab?: ConfigSubTab;
+  subscriptionBlocked?: boolean;
+}) {
   const [barbershop, setBarbershop] = useState<any>(initialBarbershop || null);
   const [services, setServices] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -18,7 +30,9 @@ export default function Configuracoes({ barbershop: initialBarbershop, onUpdate 
       setNotification(prev => prev?.message === message ? null : prev);
     }, 4500);
   };
-  const [activeSubTab, setActiveSubTab] = useState<"perfil" | "agenda" | "servicos" | "acesso" | "personalizacao" | "assinatura">("perfil");
+  const [activeSubTab, setActiveSubTab] = useState<ConfigSubTab>(
+    subscriptionBlocked ? "assinatura" : (initialSubTab || "perfil")
+  );
   const [users, setUsers] = useState<any[]>([]);
   const [copiedStates, setCopiedStates] = useState<Record<string, 'idle' | 'copied'>>({});
   const [apiToken, setApiToken] = useState("");
@@ -56,6 +70,23 @@ export default function Configuracoes({ barbershop: initialBarbershop, onUpdate 
       setBarbershop(initialBarbershop);
     }
   }, [initialBarbershop]);
+
+  useEffect(() => {
+    if (subscriptionBlocked) {
+      setActiveSubTab("assinatura");
+    } else if (initialSubTab) {
+      setActiveSubTab(initialSubTab);
+    }
+  }, [subscriptionBlocked, initialSubTab]);
+
+  const handleSelectSubTab = (tab: ConfigSubTab) => {
+    if (subscriptionBlocked && tab !== "assinatura") {
+      setActiveSubTab("assinatura");
+      showToast("Seu período de teste expirou. Conclua sua assinatura para liberar as configurações.", "error");
+      return;
+    }
+    setActiveSubTab(tab);
+  };
 
   useEffect(() => {
     setApiToken(localStorage.getItem("token") || "");
@@ -269,10 +300,7 @@ export default function Configuracoes({ barbershop: initialBarbershop, onUpdate 
              </div>
           </div>
           <button 
-            onClick={() => {
-               // Pagamento Asaas/Mercado Pago removido — stub retornando aviso de pagamento desativado
-               alert("Pagamento online desativado — escolha pagamento no local ou entre em contato.");
-            }}
+            onClick={() => handleSelectSubTab("assinatura")}
             className="w-full md:w-auto px-8 py-4 bg-white text-neutral-900 font-bold rounded-2xl flex items-center justify-center gap-2 hover:scale-105 active:scale-95 transition-all shadow-xl relative z-10"
           >
              <Zap size={16} className="fill-neutral-900" />
@@ -287,62 +315,72 @@ export default function Configuracoes({ barbershop: initialBarbershop, onUpdate 
 
       <div className="flex overflow-x-auto pb-2 -mx-4 px-4 sm:mx-0 sm:px-0 sm:pb-0 gap-1 p-1 bg-neutral-100 rounded-xl w-full sm:w-fit custom-scrollbar scrollbar-hide">
         <button
-          onClick={() => setActiveSubTab("perfil")}
-          className={`whitespace-nowrap px-4 py-2 rounded-lg text-sm font-medium transition-all ${
+          onClick={() => handleSelectSubTab("perfil")}
+          disabled={subscriptionBlocked}
+          className={`whitespace-nowrap px-4 py-2 rounded-lg text-sm font-medium transition-all flex items-center gap-1.5 ${
             activeSubTab === "perfil" 
               ? "bg-white shadow-sm" 
               : "text-neutral-500 hover:text-neutral-700"
-          }`}
+          } ${subscriptionBlocked ? "opacity-50 cursor-not-allowed" : ""}`}
           style={activeSubTab === "perfil" ? { color: primaryColor } : {}}
         >
+          {subscriptionBlocked && <Lock size={12} />}
           Perfil
         </button>
         <button
-          onClick={() => setActiveSubTab("agenda")}
-          className={`whitespace-nowrap px-4 py-2 rounded-lg text-sm font-medium transition-all ${
+          onClick={() => handleSelectSubTab("agenda")}
+          disabled={subscriptionBlocked}
+          className={`whitespace-nowrap px-4 py-2 rounded-lg text-sm font-medium transition-all flex items-center gap-1.5 ${
             activeSubTab === "agenda" 
               ? "bg-white shadow-sm" 
               : "text-neutral-500 hover:text-neutral-700"
-          }`}
+          } ${subscriptionBlocked ? "opacity-50 cursor-not-allowed" : ""}`}
           style={activeSubTab === "agenda" ? { color: primaryColor } : {}}
         >
+          {subscriptionBlocked && <Lock size={12} />}
           Agenda
         </button>
         <button
-          onClick={() => setActiveSubTab("servicos")}
-          className={`whitespace-nowrap px-4 py-2 rounded-lg text-sm font-medium transition-all ${
+          onClick={() => handleSelectSubTab("servicos")}
+          disabled={subscriptionBlocked}
+          className={`whitespace-nowrap px-4 py-2 rounded-lg text-sm font-medium transition-all flex items-center gap-1.5 ${
             activeSubTab === "servicos" 
               ? "bg-white shadow-sm" 
               : "text-neutral-500 hover:text-neutral-700"
-          }`}
+          } ${subscriptionBlocked ? "opacity-50 cursor-not-allowed" : ""}`}
           style={activeSubTab === "servicos" ? { color: primaryColor } : {}}
         >
+          {subscriptionBlocked && <Lock size={12} />}
           Serviços
         </button>
         <button
-          onClick={() => setActiveSubTab("acesso")}
-          className={`whitespace-nowrap px-4 py-2 rounded-lg text-sm font-medium transition-all ${
+          onClick={() => handleSelectSubTab("acesso")}
+          disabled={subscriptionBlocked}
+          className={`whitespace-nowrap px-4 py-2 rounded-lg text-sm font-medium transition-all flex items-center gap-1.5 ${
             activeSubTab === "acesso" 
               ? "bg-white shadow-sm" 
               : "text-neutral-500 hover:text-neutral-700"
-          }`}
+          } ${subscriptionBlocked ? "opacity-50 cursor-not-allowed" : ""}`}
           style={activeSubTab === "acesso" ? { color: primaryColor } : {}}
         >
+          {subscriptionBlocked && <Lock size={12} />}
           Acesso
         </button>
         <button
-          onClick={() => setActiveSubTab("personalizacao")}
-          className={`whitespace-nowrap px-4 py-2 rounded-lg text-sm font-medium transition-all ${
+          onClick={() => handleSelectSubTab("personalizacao")}
+          disabled={subscriptionBlocked}
+          className={`whitespace-nowrap px-4 py-2 rounded-lg text-sm font-medium transition-all flex items-center gap-1.5 ${
             activeSubTab === "personalizacao" 
               ? "bg-white shadow-sm" 
               : "text-neutral-500 hover:text-neutral-700"
-          }`}
+          } ${subscriptionBlocked ? "opacity-50 cursor-not-allowed" : ""}`}
           style={activeSubTab === "personalizacao" ? { color: primaryColor } : {}}
         >
+          {subscriptionBlocked && <Lock size={12} />}
           Visual
         </button>
         <button
-          onClick={() => setActiveSubTab("assinatura")}
+          onClick={() => handleSelectSubTab("assinatura")}
           className={`whitespace-nowrap px-4 py-2 rounded-lg text-sm font-medium transition-all ${
             activeSubTab === "assinatura" 
               ? "bg-white shadow-sm" 
@@ -1063,10 +1101,7 @@ export default function Configuracoes({ barbershop: initialBarbershop, onUpdate 
                         </div>
                       </div>
                       <button
-                        onClick={() => {
-                          // Pagamento Asaas/Mercado Pago removido — stub retornando aviso de pagamento desativado
-                          alert("Pagamento online desativado — escolha pagamento no local ou entre em contato.");
-                        }}
+                        onClick={() => handleSelectSubTab("assinatura")}
                         className="px-5 py-3 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 self-stretch md:self-auto justify-center"
                       >
                         <Zap size={14} className="fill-white" />
@@ -1358,8 +1393,9 @@ export default function Configuracoes({ barbershop: initialBarbershop, onUpdate 
                 Gerencie permissões, troque sua senha e ative autenticação de dois fatores.
               </p>
               <button 
-                onClick={() => setActiveSubTab("acesso")}
-                className="w-full py-3 rounded-xl text-sm font-bold transition-all backdrop-blur-md"
+                onClick={() => handleSelectSubTab("acesso")}
+                disabled={subscriptionBlocked}
+                className="w-full py-3 rounded-xl text-sm font-bold transition-all backdrop-blur-md disabled:opacity-50"
                 style={{ backgroundColor: `${secondaryColor}1a`, border: `1px solid ${secondaryColor}33`, color: secondaryColor }}
               >
                 Gerenciar Acesso

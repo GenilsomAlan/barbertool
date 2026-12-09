@@ -306,7 +306,7 @@ export default function Landing() {
             </div>
             
             <div className="text-4xl font-black mb-1 flex items-baseline gap-2">
-               R$ 5,00 <span className="text-sm text-neutral-500 font-medium tracking-normal">/mês</span>
+               R$ 49,90 <span className="text-sm text-neutral-500 font-medium tracking-normal">/mês</span>
             </div>
             <p className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider mb-8">Primeiros 14 dias grátis</p>
             

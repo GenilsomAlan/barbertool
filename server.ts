@@ -21,12 +21,6 @@ async function startServer() {
   const app = express();
   const PORT = 3000;
 
-  // Initialize DB
-  await initDb();
-
-  // Start Background Inactivity Daemon
-  startInactivityCleanupJob();
-
   if (!process.env.JWT_SECRET) {
     console.warn("WARNING: JWT_SECRET is not set in environment variables. Using a fallback secret is not recommended for production.");
   }
@@ -55,7 +49,10 @@ async function startServer() {
   // Vite middleware for development
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+      },
       appType: "spa",
     });
     app.use(vite.middlewares);
@@ -67,8 +64,29 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, "0.0.0.0", () => {
+  const server = app.listen(PORT, "0.0.0.0", () => {
     console.log(`Server running on http://localhost:${PORT}`);
+
+    // Initialize DB and background jobs asynchronously after port is active
+    initDb()
+      .then(() => {
+        startInactivityCleanupJob();
+      })
+      .catch((err) => {
+        console.error("Database initialization error:", err);
+      });
+  });
+
+  process.on("SIGTERM", () => {
+    server.close(() => {
+      process.exit(0);
+    });
+  });
+
+  process.on("SIGINT", () => {
+    server.close(() => {
+      process.exit(0);
+    });
   });
 }
 

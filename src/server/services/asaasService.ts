@@ -1,13 +1,25 @@
 import { db } from "../db.ts";
+export {
+  asaasClient,
+  createCustomer,
+  createSubscription,
+  type CreateCustomerInput,
+  type CreateSubscriptionInput,
+} from "./asaasAxiosService.ts";
+
+/**
+ * Preço mensal fixo do Plano Premium em BRL (fonte única da verdade).
+ */
+export const PLAN_VALUE = 49.9;
 
 /**
  * Interface para credenciais e configurações da integração Asaas
  */
-function getAsaasConfig() {
-  const apiUrl = (process.env.ASAAS_API_URL || "https://sandbox.asaas.com/api/v3").replace(/\/$/, "");
+export function getAsaasConfig() {
+  const apiUrl = (process.env.ASAAS_API_URL || "https://api-sandbox.asaas.com/v3").replace(/\/$/, "");
   const apiKey = process.env.ASAAS_API_KEY || "";
   const webhookToken = process.env.ASAAS_WEBHOOK_TOKEN || "";
-  const planValue = parseFloat(process.env.ASAAS_PLAN_VALUE || "59.90");
+  const planValue = PLAN_VALUE;
   const trialDays = parseInt(process.env.ASAAS_TRIAL_DAYS || "14", 10);
 
   return { apiUrl, apiKey, webhookToken, planValue, trialDays };
@@ -339,7 +351,7 @@ export async function createMonthlyCreditCardSubscription(
     remoteIp: clientIp || data.remoteIp || "127.0.0.1",
   };
 
-  console.log(`[Asaas] Criando assinatura mensal para cliente ${asaasCustomerId}. nextDueDate=${nextDueDate} (Trial ativo: ${isTrialActive})`);
+  console.log(`[Asaas] Criando assinatura mensal para cliente ${asaasCustomerId}. value=${planValue} nextDueDate=${nextDueDate} (Trial ativo: ${isTrialActive})`);
 
   try {
     const asaasSubscription = await asaasRequest("/subscriptions", {

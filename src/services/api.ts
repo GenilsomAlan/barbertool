@@ -32,6 +32,7 @@ export async function fetchApi(endpoint: string, options: RequestInit = {}) {
     const error: any = new Error(data.error || "Something went wrong");
     error.status = response.status;
     error.message = data.error || "Something went wrong";
+    error.details = data.details;
     throw error;
   }
 

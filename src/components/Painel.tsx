@@ -5,16 +5,16 @@ import { motion, AnimatePresence } from "motion/react";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, AreaChart, Area } from "recharts";
 import { exportMultiSheetToExcel } from "../utils/export";
 
-export default function Painel({ barbershopName, primaryColor, secondaryColor, subscriptionStatus }: { barbershopName: string, primaryColor: string, secondaryColor: string, subscriptionStatus: string }) {
+export default function Painel({ barbershopName, primaryColor, secondaryColor, subscriptionStatus, onNavigateToSubscription }: { barbershopName: string, primaryColor: string, secondaryColor: string, subscriptionStatus: string, onNavigateToSubscription?: () => void }) {
   const [stats, setStats] = useState<any>(null);
   const [notifications, setNotifications] = useState<any[]>([]);
   const [errorStatus, setErrorStatus] = useState<number | null>(null);
-  const [isUpgrading, setIsUpgrading] = useState(false);
   const [exporting, setExporting] = useState<string | null>(null);
 
-  // Provedores de pagamento Asaas e Mercado Pago removidos — stub de aviso ao usuário
   const handleUpgrade = () => {
-    alert("Pagamento online desativado — escolha pagamento no local ou entre em contato.");
+    if (onNavigateToSubscription) {
+      onNavigateToSubscription();
+    }
   };
   const [notificationPermission, setNotificationPermission] = useState<NotificationPermission>(
     typeof Notification !== 'undefined' ? Notification.permission : 'default'
@@ -303,13 +303,12 @@ export default function Painel({ barbershopName, primaryColor, secondaryColor, s
                     <Lock size={28} />
                   </div>
                   <h3 className="text-xl font-bold text-neutral-900">Plano Premium</h3>
-                  <p className="text-sm text-neutral-500 leading-relaxed">Pagamento online desativado — escolha pagamento no local ou entre em contato.</p>
+                  <p className="text-sm text-neutral-500 leading-relaxed">Seu período de teste expirou. Assine o Plano Premium para liberar gráficos, relatórios e agendamentos.</p>
                   <button 
-                    className="w-full py-4 bg-neutral-900 text-white rounded-2xl text-xs font-bold uppercase tracking-widest hover:scale-[1.02] active:scale-[0.98] transition-all shadow-lg shadow-neutral-900/20 disabled:opacity-50"
+                    className="w-full py-4 bg-neutral-900 text-white rounded-2xl text-xs font-bold uppercase tracking-widest hover:scale-[1.02] active:scale-[0.98] transition-all shadow-lg shadow-neutral-900/20"
                     onClick={handleUpgrade}
-                    disabled={isUpgrading}
                   >
-                    {isUpgrading ? <Loader2 className="w-4 h-4 animate-spin mx-auto" /> : "Atualizar Agora"}
+                    Atualizar Agora
                   </button>
                 </motion.div>
               </div>

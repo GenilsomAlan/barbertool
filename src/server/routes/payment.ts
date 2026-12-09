@@ -1,6 +1,7 @@
 import { Express, Request, Response } from "express";
 import { authenticate, AuthRequest } from "../auth.ts";
 import {
+  PLAN_VALUE,
   createOrGetAsaasCustomer,
   createMonthlyCreditCardSubscription,
   getSubscriptionDetails,
@@ -15,7 +16,6 @@ export function setupPaymentRoutes(app: Express) {
    * Retorna informações sobre o plano mensal e o período de testes (Trial).
    */
   app.get("/api/payments/plan", async (_req: Request, res: Response) => {
-    const planValue = parseFloat(process.env.ASAAS_PLAN_VALUE || "59.90");
     const trialDays = parseInt(process.env.ASAAS_TRIAL_DAYS || "14", 10);
 
     return res.status(200).json({
@@ -23,7 +23,7 @@ export function setupPaymentRoutes(app: Express) {
       plan: {
         name: "Plano Premium Mensal",
         description: "Acesso completo aos módulos de agendamentos, equipe, relatórios e financeiro.",
-        value: planValue,
+        value: PLAN_VALUE,
         currency: "BRL",
         cycle: "MONTHLY",
         billingType: "CREDIT_CARD",

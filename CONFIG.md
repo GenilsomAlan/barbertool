@@ -22,10 +22,10 @@ Este documento detalha a arquitetura, configuração, payloads e estratégia de 
 
 | Variável | Obrigatório | Descrição | Exemplo Sandbox | Exemplo Produção |
 | :--- | :--- | :--- | :--- | :--- |
-| `ASAAS_API_URL` | Sim | URL base da API v3 do Asaas | `https://sandbox.asaas.com/api/v3` | `https://api.asaas.com/api/v3` |
+| `ASAAS_API_URL` | Sim | URL base da API v3 do Asaas | `https://api-sandbox.asaas.com/v3` | `https://api.asaas.com/api/v3` |
 | `ASAAS_API_KEY` | Sim | Chave de API / Access Token gerada no painel Asaas | `$aact_YTU5Y...` | `$aact_...` |
 | `ASAAS_WEBHOOK_TOKEN` | Sim | Token de autenticação configurado na fila de Webhooks do Asaas | `meu_token_secreto_webhook` | `prod_secret_token_123` |
-| `ASAAS_PLAN_VALUE` | Opcional | Valor mensal do plano em Reais (Default: `59.90`) | `59.90` | `59.90` |
+| `ASAAS_PLAN_VALUE` | Não (removida) | Preço fixo em código: `R$ 49,90` (`PLAN_VALUE = 49.9` em `src/server/services/asaasService.ts`) | Fixo (`49.90`) | Fixo (`49.90`) |
 | `ASAAS_TRIAL_DAYS` | Opcional | Duração do período de testes em dias (Default: `14`) | `14` | `14` |
 
 ---
@@ -44,7 +44,7 @@ Todos os endpoints de manipulação de assinatura exigem o cabeçalho `Authoriza
   "plan": {
     "name": "Plano Premium Mensal",
     "description": "Acesso completo aos módulos de agendamentos, equipe, relatórios e financeiro.",
-    "value": 59.9,
+    "value": 49.9,
     "currency": "BRL",
     "cycle": "MONTHLY",
     "billingType": "CREDIT_CARD",
@@ -113,7 +113,7 @@ Todos os endpoints de manipulação de assinatura exigem o cabeçalho `Authoriza
   "nextDueDate": "2026-09-24",
   "isTrialActive": true,
   "trialDaysRemaining": 14,
-  "planValue": 59.9,
+  "planValue": 49.9,
   "creditCard": {
     "brand": "VISA",
     "last4": "0001"
@@ -146,7 +146,7 @@ Todos os endpoints de manipulação de assinatura exigem o cabeçalho `Authoriza
   "isTrialActive": true,
   "trialEndsAt": "2026-09-24T18:00:00.000Z",
   "trialDaysRemaining": 14,
-  "planValue": 59.9,
+  "planValue": 49.9,
   "cycle": "MONTHLY",
   "billingType": "CREDIT_CARD",
   "hasPaymentMethod": true,
@@ -185,7 +185,7 @@ Todos os endpoints de manipulação de assinatura exigem o cabeçalho `Authoriza
     "customer": "cus_000005934528",
     "subscription": "sub_000000123456",
     "billingType": "CREDIT_CARD",
-    "value": 59.90,
+    "value": 49.90,
     "netValue": 57.50,
     "status": "RECEIVED",
     "dueDate": "2026-09-24"
