@@ -177,6 +177,11 @@ export function setupAppointmentRoutes(app: Express) {
         "appointment_new"
       );
 
+      // Nota: Gatilhos de e-mail e push ao dono NÃO ligados no painel (POST /api/appointments).
+      // Motivo: não há campo ownerId/isOwner em barbershops ou users, e POST /api/users permite
+      // múltiplos usuários com role "admin" além de "barber", impossibilitando distinguir com
+      // segurança quando o criador autenticado é o próprio dono ou outro usuário da equipe.
+
       res.status(201).json({ id, status: 'confirmed' });
     } catch (err: any) {
       console.error(err);

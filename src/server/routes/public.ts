@@ -4,6 +4,8 @@ import { z } from "zod";
 import { v4 as uuidv4 } from "uuid";
 import { createNotification } from "./notification.ts";
 import { isSubscriptionAccessBlocked } from "../auth.ts";
+import { sendNewAppointmentEmailToOwner } from "../services/emailService.ts";
+import { sendNewAppointmentPushToBarbershop } from "../services/pushService.ts";
 import nodemailer from "nodemailer";
 
 const createPublicAppointmentSchema = z.object({
@@ -399,6 +401,39 @@ export function setupPublicRoutes(app: Express) {
         `${customerName} agendou ${service?.name} para ${new Date(date).toLocaleString('pt-BR')}`,
         "appointment_new"
       );
+
+      // Disparo assíncrono e não-bloqueante de e-mail para o dono da barbearia (shop.email)
+      void sendNewAppointmentEmailToOwner({
+        to: shop?.email,
+        barbershopName: shop?.name,
+        customerName,
+        customerPhone,
+        serviceName: service?.name || "Serviço",
+        barberName: barber.name || "Profissional",
+        date,
+        durationMinutes: effectiveDuration,
+        price: service?.price || 0,
+      }).catch((err) => {
+        console.error(
+          "[Public Appointment] Erro inesperado no disparo de e-mail ao dono:",
+          err?.message || err
+        );
+      });
+
+      // Disparo assíncrono e não-bloqueante de Web Push para dispositivos inscritos da barbearia
+      void sendNewAppointmentPushToBarbershop({
+        barbershopId: barber.barbershopId,
+        barbershopName: shop?.name,
+        customerName,
+        serviceName: service?.name || "Serviço",
+        barberName: barber.name || "Profissional",
+        date,
+      }).catch((err) => {
+        console.error(
+          "[Public Appointment] Erro inesperado no disparo de push ao dono:",
+          err?.message || err
+        );
+      });
       
       // WhatsApp links
       const cleanPhoneUrl = (p: string) => {

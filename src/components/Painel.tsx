@@ -4,6 +4,7 @@ import { Calendar, TrendingUp, Users, Loader2, ArrowUpRight, ArrowDownRight, Bel
 import { motion, AnimatePresence } from "motion/react";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, AreaChart, Area } from "recharts";
 import { exportMultiSheetToExcel } from "../utils/export";
+import { getCurrentDevicePushState, subscribeDeviceToPush } from "../utils/push.ts";
 
 export default function Painel({ barbershopName, primaryColor, secondaryColor, subscriptionStatus, onNavigateToSubscription }: { barbershopName: string, primaryColor: string, secondaryColor: string, subscriptionStatus: string, onNavigateToSubscription?: () => void }) {
   const [stats, setStats] = useState<any>(null);
@@ -19,6 +20,9 @@ export default function Painel({ barbershopName, primaryColor, secondaryColor, s
   const [notificationPermission, setNotificationPermission] = useState<NotificationPermission>(
     typeof Notification !== 'undefined' ? Notification.permission : 'default'
   );
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushLoading, setPushLoading] = useState(false);
+  const [pushFeedback, setPushFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   const handleUnifiedExport = async () => {
     setExporting('unified');
@@ -104,6 +108,12 @@ export default function Painel({ barbershopName, primaryColor, secondaryColor, s
       if (typeof Notification !== 'undefined') {
         setNotificationPermission(Notification.permission);
       }
+      getCurrentDevicePushState()
+        .then((state) => {
+          setNotificationPermission(state.permission);
+          setPushSubscribed(state.isSubscribed);
+        })
+        .catch(() => {});
     };
 
     window.addEventListener('focus', syncPermission);
@@ -127,7 +137,7 @@ export default function Painel({ barbershopName, primaryColor, secondaryColor, s
               if (Notification.permission === 'granted' && isMounted) {
                 new Notification(latest.title, {
                   body: latest.message,
-                  icon: '/favicon.ico'
+                  icon: '/pwa-192x192.png'
                 });
               }
               notifiedIds.current.add(latest.id);
@@ -153,16 +163,28 @@ export default function Painel({ barbershopName, primaryColor, secondaryColor, s
 
   const requestNotificationPermission = async () => {
     if (typeof Notification === 'undefined') return;
+    setPushLoading(true);
+    setPushFeedback(null);
     try {
-      const permission = await Notification.requestPermission();
-      setNotificationPermission(permission);
-      
-      if (permission === 'denied' && window.self !== window.top) {
-        // Helpful tip for iframes
+      const result = await subscribeDeviceToPush();
+      setNotificationPermission(result.permission);
+      setPushSubscribed(result.ok);
+      setPushFeedback({
+        type: result.ok ? 'success' : 'error',
+        message: result.message,
+      });
+
+      if (result.permission === 'denied' && window.self !== window.top) {
         console.log("Permission denied. Try opening the app in a new tab to manage permissions.");
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error("Error requesting notification permission:", error);
+      setPushFeedback({
+        type: 'error',
+        message: error?.message || "Não foi possível ativar as notificações push neste dispositivo.",
+      });
+    } finally {
+      setPushLoading(false);
     }
   };
 
@@ -436,23 +458,30 @@ export default function Painel({ barbershopName, primaryColor, secondaryColor, s
               )}
             </div>
 
-            {notificationPermission !== 'granted' && (
+            {(notificationPermission !== 'granted' || !pushSubscribed) ? (
               <div className="space-y-2">
                 <button 
                   onClick={requestNotificationPermission}
-                  className={`w-full py-2 rounded-xl text-[10px] font-bold uppercase tracking-wider transition-all shadow-sm flex items-center justify-center gap-2 ${
+                  disabled={pushLoading}
+                  className={`w-full py-2 rounded-xl text-[10px] font-bold uppercase tracking-wider transition-all shadow-sm flex items-center justify-center gap-2 disabled:opacity-60 ${
                     notificationPermission === 'denied' 
                     ? 'bg-neutral-100 text-neutral-500 hover:bg-neutral-200' 
                     : 'hover:opacity-90'
                   }`}
                   style={notificationPermission !== 'denied' ? { backgroundColor: primaryColor, color: secondaryColor } : {}}
                 >
-                  <Bell size={12} />
-                  {notificationPermission === 'denied' ? 'Re-tentar Permissão' : 'Ativar Alertas no Desktop'}
+                  {pushLoading ? <Loader2 size={12} className="animate-spin" /> : <Bell size={12} />}
+                  {pushLoading
+                    ? 'Ativando...'
+                    : notificationPermission === 'denied'
+                    ? 'Re-tentar Permissão'
+                    : notificationPermission === 'granted'
+                    ? 'Ativar Push neste Dispositivo'
+                    : 'Ativar Alertas no Desktop'}
                 </button>
                 {notificationPermission === 'denied' ? (
                   <p className="text-[9px] text-red-500 text-center leading-tight font-medium px-2">
-                    Notificações bloqueadas no navegador. Clique acima ou verifique o cadeado na barra de endereço para liberar.
+                    Notificações bloqueadas no navegador. O aviso não pode ser reaberto por código; clique no cadeado da barra de endereço → Notificações → Permitir.
                   </p>
                 ) : (
                   window.self !== window.top && (
@@ -462,6 +491,19 @@ export default function Painel({ barbershopName, primaryColor, secondaryColor, s
                   )
                 )}
               </div>
+            ) : (
+              <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-700 text-[10px] font-bold flex items-center gap-2">
+                <CheckCircle size={13} className="shrink-0" />
+                <span>Notificações push ativas neste dispositivo</span>
+              </div>
+            )}
+
+            {pushFeedback && (
+              <p className={`text-[10px] font-semibold text-center leading-tight px-2 ${
+                pushFeedback.type === 'success' ? 'text-emerald-600' : 'text-red-500'
+              }`}>
+                {pushFeedback.message}
+              </p>
             )}
           </div>
 

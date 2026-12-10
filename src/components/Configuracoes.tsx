@@ -3,6 +3,7 @@ import { api } from "../services/api";
 import { Save, Plus, Trash2, Clock, DollarSign, Settings as SettingsIcon, Scissors, Shield, Bell, Key, ExternalLink, RefreshCw, Link2, Instagram, Facebook, Video, Image as ImageIcon, User as UserIcon, Phone, Zap, Lock } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { formatPhone, isValidPhone } from "../utils/phone";
+import { getCurrentDevicePushState, subscribeDeviceToPush, unsubscribeDeviceFromPush } from "../utils/push";
 import Assinatura from "./Assinatura";
 
 type ConfigSubTab = "perfil" | "agenda" | "servicos" | "acesso" | "personalizacao" | "assinatura";
@@ -37,6 +38,12 @@ export default function Configuracoes({
   const [copiedStates, setCopiedStates] = useState<Record<string, 'idle' | 'copied'>>({});
   const [apiToken, setApiToken] = useState("");
   const [copiedToken, setCopiedToken] = useState(false);
+  const [pushSupported, setPushSupported] = useState(true);
+  const [pushPermission, setPushPermission] = useState<NotificationPermission>(
+    typeof Notification !== "undefined" ? Notification.permission : "default"
+  );
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushLoading, setPushLoading] = useState(false);
 
   const copyApiToken = () => {
     navigator.clipboard.writeText(apiToken);
@@ -102,6 +109,44 @@ export default function Configuracoes({
     .catch(console.error)
     .finally(() => setLoading(false));
   }, []);
+
+  useEffect(() => {
+    const syncDevicePush = () => {
+      getCurrentDevicePushState()
+        .then((state) => {
+          setPushSupported(state.supported);
+          setPushPermission(state.permission);
+          setPushSubscribed(state.isSubscribed);
+        })
+        .catch(() => {});
+    };
+
+    syncDevicePush();
+    window.addEventListener("focus", syncDevicePush);
+    return () => window.removeEventListener("focus", syncDevicePush);
+  }, []);
+
+  const handleToggleDevicePush = async () => {
+    if (pushLoading) return;
+    setPushLoading(true);
+    try {
+      if (pushSubscribed) {
+        await unsubscribeDeviceFromPush();
+        setPushSubscribed(false);
+        showToast("Notificações push desativadas neste dispositivo.", "success");
+      } else {
+        const result = await subscribeDeviceToPush();
+        setPushPermission(result.permission);
+        setPushSubscribed(result.ok);
+        showToast(result.message, result.ok ? "success" : "error");
+      }
+    } catch (err: any) {
+      console.error("Erro ao alternar push:", err);
+      showToast(err?.message || "Falha ao atualizar notificações push neste dispositivo.", "error");
+    } finally {
+      setPushLoading(false);
+    }
+  };
 
   const handleSaveProfile = async (e?: any) => {
     if (e && typeof e.preventDefault === "function") {
@@ -1407,6 +1452,41 @@ export default function Configuracoes({
           <div className="bg-white p-6 rounded-3xl border border-neutral-100 shadow-sm space-y-4">
             <h4 className="text-xs font-bold text-neutral-400 uppercase tracking-wider px-2">Notificações</h4>
             <div className="space-y-2">
+              <div className="p-2 rounded-xl hover:bg-neutral-50 transition-colors space-y-2">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="text-neutral-400 shrink-0"><Bell size={16} /></div>
+                    <span className="text-sm font-medium text-neutral-700 leading-tight">
+                      Notificações push neste dispositivo
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleToggleDevicePush}
+                    disabled={pushLoading || !pushSupported}
+                    aria-label="Notificações push neste dispositivo"
+                    className={`w-10 h-6 rounded-full transition-all flex items-center px-1 shrink-0 disabled:opacity-50 ${
+                      pushSubscribed ? "" : "bg-neutral-200"
+                    }`}
+                    style={pushSubscribed ? { backgroundColor: primaryColor } : {}}
+                  >
+                    <motion.div
+                      animate={{ x: pushSubscribed ? 14 : 0 }}
+                      className="w-4 h-4 bg-white rounded-full shadow-sm"
+                    />
+                  </button>
+                </div>
+                {!pushSupported && (
+                  <p className="text-[11px] text-neutral-400 pl-7">
+                    Navegador sem suporte a Web Push neste ambiente.
+                  </p>
+                )}
+                {pushPermission === "denied" && (
+                  <p className="text-[11px] text-red-500 pl-7 leading-snug font-medium">
+                    Permissão bloqueada no navegador. Não é possível reabrir o aviso por código — acesse as configurações do site (cadeado na barra de endereço) e altere Notificações para Permitir.
+                  </p>
+                )}
+              </div>
               <ToggleRow icon={<Bell size={16} />} label="Agendamentos" active primaryColor={primaryColor} />
               <ToggleRow icon={<Bell size={16} />} label="Cancelamentos" active primaryColor={primaryColor} />
               <ToggleRow icon={<Bell size={16} />} label="Marketing" primaryColor={primaryColor} />

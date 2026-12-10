@@ -24,6 +24,14 @@ import { setupAdminRoutes } from "../server/routes/admin.ts";
 import { setupPublicRoutes } from "../server/routes/public.ts";
 import { setupAuthRoutes } from "../server/routes/auth.ts";
 import {
+  sendNewAppointmentEmailToOwner,
+  setEmailTransporterFactoryForTests,
+} from "../server/services/emailService.ts";
+import {
+  sendNewAppointmentPushToBarbershop,
+  setWebPushClientForTests,
+} from "../server/services/pushService.ts";
+import {
   authenticate,
   requireActiveSubscription,
   isSubscriptionAccessBlocked,
@@ -1266,7 +1274,699 @@ export async function runAsaasPhase1Tests() {
     (db as any).collection = originalDbCollection;
   }
 
+  // -------------------------------------------------------------
+  // Teste 22: sendNewAppointmentEmailToOwner envia assunto, destinatário e corpo completos
+  // -------------------------------------------------------------
+  console.log("\n▶ Teste 22: sendNewAppointmentEmailToOwner envia dados completos ao dono da barbearia");
+  const oldEmailUser = process.env.SUPPORT_EMAIL_USER;
+  const oldEmailPass = process.env.SUPPORT_EMAIL_PASS;
+  try {
+    process.env.SUPPORT_EMAIL_USER = "suporte_teste@barbertool.com";
+    process.env.SUPPORT_EMAIL_PASS = "app_password_teste_16";
+
+    let capturedMail: any = null;
+    setEmailTransporterFactoryForTests(() => ({
+      sendMail: async (mailOptions) => {
+        capturedMail = mailOptions;
+        return { messageId: "msg_test_22" };
+      },
+    }));
+
+    const emailResult = await sendNewAppointmentEmailToOwner({
+      to: "dono@barbeariateste.com",
+      barbershopName: "Barbearia Teste",
+      customerName: "Carlos Silva",
+      customerPhone: "(11) 98765-4321",
+      serviceName: "Corte Degradê",
+      barberName: "Marcos Barbeiro",
+      date: "2026-12-15T14:30:00",
+      durationMinutes: 45,
+      price: 55,
+    });
+
+    const hasAllTextFields =
+      capturedMail?.to === "dono@barbeariateste.com" &&
+      capturedMail?.subject === "Novo agendamento — Corte Degradê — 15/12/2026 às 14:30" &&
+      capturedMail?.text?.includes("Carlos Silva") &&
+      capturedMail?.text?.includes("(11) 98765-4321") &&
+      capturedMail?.text?.includes("Corte Degradê") &&
+      capturedMail?.text?.includes("Marcos Barbeiro") &&
+      capturedMail?.text?.includes("15/12/2026 às 14:30") &&
+      capturedMail?.text?.includes("45 min") &&
+      capturedMail?.text?.includes("55,00") &&
+      capturedMail?.html?.includes("Carlos Silva") &&
+      capturedMail?.html?.includes("Marcos Barbeiro") &&
+      capturedMail?.html?.includes("45 min");
+
+    if (!emailResult.sent || !hasAllTextFields) {
+      throw new Error(`  ❌ FALHA: Resultado/payload incorreto no Teste 22: result=${JSON.stringify(emailResult)}, mail=${JSON.stringify(capturedMail)}`);
+    }
+    console.log("  ✅ PASSOU: E-mail montado para dono@barbeariateste.com com assunto e todos os dados em texto e HTML.");
+    passedTests++;
+  } finally {
+    setEmailTransporterFactoryForTests(null);
+    process.env.SUPPORT_EMAIL_USER = oldEmailUser;
+    process.env.SUPPORT_EMAIL_PASS = oldEmailPass;
+  }
+
+  // -------------------------------------------------------------
+  // Teste 23: Variáveis de ambiente SMTP ausentes retornam sent:false sem lançar exceção
+  // -------------------------------------------------------------
+  console.log("\n▶ Teste 23: Variáveis SUPPORT_EMAIL_USER/PASS ausentes retornam sent:false sem erro");
+  try {
+    delete process.env.SUPPORT_EMAIL_USER;
+    delete process.env.SUPPORT_EMAIL_PASS;
+
+    let transportCalled = false;
+    setEmailTransporterFactoryForTests(() => {
+      transportCalled = true;
+      return { sendMail: async () => ({}) };
+    });
+
+    const missingEnvRes = await sendNewAppointmentEmailToOwner({
+      to: "dono@barbeariateste.com",
+      barbershopName: "Barbearia Teste",
+      customerName: "João",
+      customerPhone: "(11) 99999-0000",
+      serviceName: "Barba",
+      barberName: "Pedro",
+      date: "2026-12-16T10:00:00",
+      durationMinutes: 30,
+      price: 35,
+    });
+
+    if (missingEnvRes.sent !== false || transportCalled) {
+      throw new Error(`  ❌ FALHA: Esperado sent=false sem chamar transporter, obtido ${JSON.stringify(missingEnvRes)}`);
+    }
+    console.log("  ✅ PASSOU: Sem variáveis SMTP, retornou { sent: false } com segurança e sem exceção.");
+    passedTests++;
+  } finally {
+    setEmailTransporterFactoryForTests(null);
+    process.env.SUPPORT_EMAIL_USER = oldEmailUser;
+    process.env.SUPPORT_EMAIL_PASS = oldEmailPass;
+  }
+
+  // -------------------------------------------------------------
+  // Teste 24: Falha SMTP retorna sent:false e não quebra o 201 no agendamento público
+  // -------------------------------------------------------------
+  console.log("\n▶ Teste 24: Falha SMTP retorna sent:false e POST /api/public/barber/:bookingToken/appointments mantém 201");
+  try {
+    process.env.SUPPORT_EMAIL_USER = "suporte_teste@barbertool.com";
+    process.env.SUPPORT_EMAIL_PASS = "app_password_teste_16";
+
+    let mailAttempted = false;
+    setEmailTransporterFactoryForTests(() => ({
+      sendMail: async () => {
+        mailAttempted = true;
+        throw new Error("SMTP connection refused");
+      },
+    }));
+
+    const smtpFailRes = await sendNewAppointmentEmailToOwner({
+      to: "dono@barbeariateste.com",
+      barbershopName: "Barbearia Teste",
+      customerName: "Lucas",
+      customerPhone: "(11) 98888-7777",
+      serviceName: "Corte",
+      barberName: "Marcos",
+      date: "2026-12-16T11:00:00",
+      durationMinutes: 30,
+      price: 45,
+    });
+    if (smtpFailRes.sent !== false || !mailAttempted) {
+      throw new Error(`  ❌ FALHA: Falha SMTP deveria retornar { sent: false }, obtido ${JSON.stringify(smtpFailRes)}`);
+    }
+
+    const publicRoutesList: Array<{ method: string; path: string; handlers: any[] }> = [];
+    const pubRecorder: any = ["get", "post", "put", "patch", "delete"].reduce((acc: any, method) => {
+      acc[method] = (path: string, ...handlers: any[]) => {
+        publicRoutesList.push({ method: method.toUpperCase(), path, handlers });
+      };
+      return acc;
+    }, {});
+    setupPublicRoutes(pubRecorder);
+
+    const createPublicApptHandler = publicRoutesList.find(
+      (r) => r.method === "POST" && r.path === "/api/public/barber/:bookingToken/appointments"
+    )?.handlers.at(-1);
+    if (!createPublicApptHandler) {
+      throw new Error("  ❌ FALHA: Handler POST /api/public/barber/:bookingToken/appointments não encontrado.");
+    }
+
+    const svcUuid = "11111111-1111-4111-8111-111111111111";
+    (db as any).collection = (name: string) => {
+      if (name === "users") {
+        return {
+          where: () => ({
+            get: async () => ({
+              empty: false,
+              docs: [{ data: () => ({ id: "b24", name: "Marcos", email: "b24@b.com", phone: "11911112222", barbershopId: "s24", role: "barber" }) }],
+            }),
+          }),
+        };
+      }
+      if (name === "barbershops") {
+        return {
+          doc: () => ({
+            get: async () => ({
+              exists: true,
+              data: () => ({
+                id: "s24",
+                name: "Barbearia 24",
+                email: "dono24@barbearia.com",
+                phone: "11933334444",
+                subscriptionStatus: "premium",
+                schedulingType: "fixed",
+                slotDuration: 30,
+              }),
+            }),
+            collection: (sub: string) => {
+              if (sub === "services") {
+                return {
+                  doc: () => ({ get: async () => ({ exists: true, data: () => ({ name: "Corte Social", price: 50, duration: 30 }) }) }),
+                };
+              }
+              if (sub === "appointments") {
+                return {
+                  where: () => ({ where: () => ({ where: () => ({ where: () => ({ get: async () => ({ docs: [] }) }) }) }) }),
+                  doc: () => ({ set: async () => {} }),
+                };
+              }
+              if (sub === "customers") {
+                return {
+                  where: () => ({ get: async () => ({ empty: true, docs: [] }) }),
+                  doc: () => ({ set: async () => {} }),
+                };
+              }
+              if (sub === "notifications") {
+                return { doc: () => ({ set: async () => {} }) };
+              }
+              if (sub === "push_subscriptions") {
+                return { get: async () => ({ empty: true, docs: [] }) };
+              }
+              return {};
+            },
+          }),
+        };
+      }
+      return originalDbCollection.call(db, name);
+    };
+
+    let pubStatus = 0;
+    let pubBody: any = null;
+    await createPublicApptHandler(
+      {
+        params: { bookingToken: "tok_24" },
+        body: {
+          serviceId: svcUuid,
+          customerName: "Cliente Teste 24",
+          customerPhone: "(11) 97777-6666",
+          date: "2026-12-20T15:00:00",
+        },
+      },
+      {
+        status(c: number) { pubStatus = c; return this; },
+        json(b: any) { pubBody = b; return this; },
+      }
+    );
+
+    // Aguarda microtasks para confirmar que o disparo fire-and-forget executou sem unhandled rejection
+    await new Promise((r) => setTimeout(r, 20));
+
+    if (
+      pubStatus !== 201 ||
+      pubBody?.status !== "confirmed" ||
+      "emailSent" in (pubBody || {}) ||
+      "email" in (pubBody || {})
+    ) {
+      throw new Error(`  ❌ FALHA: Resposta pública inesperada com falha SMTP: status=${pubStatus}, body=${JSON.stringify(pubBody)}`);
+    }
+
+    console.log("  ✅ PASSOU: Falha SMTP retornou sent=false e agendamento público retornou HTTP 201 limpo sem bloquear.");
+    passedTests++;
+  } finally {
+    setEmailTransporterFactoryForTests(null);
+    (db as any).collection = originalDbCollection;
+    process.env.SUPPORT_EMAIL_USER = oldEmailUser;
+    process.env.SUPPORT_EMAIL_PASS = oldEmailPass;
+  }
+
+  // -------------------------------------------------------------
+  // Teste 25: Rotas de inscrição Web Push (vapid-public-key, push-subscribe, push-unsubscribe)
+  // -------------------------------------------------------------
+  console.log("\n▶ Teste 25: Rotas GET vapid-public-key, POST push-subscribe e DELETE push-unsubscribe");
+  const oldVapidPub = process.env.VAPID_PUBLIC_KEY;
+  const oldVapidPriv = process.env.VAPID_PRIVATE_KEY;
+  const oldVapidSubj = process.env.VAPID_SUBJECT;
+  try {
+    process.env.VAPID_PUBLIC_KEY = "BTestPublicKeyVapid1234567890";
+    process.env.VAPID_PRIVATE_KEY = "TestPrivateKeyVapid1234567890";
+    process.env.VAPID_SUBJECT = "mailto:suporte@barbertool.com";
+
+    const notifRoutes: Array<{ method: string; path: string; handlers: any[] }> = [];
+    const notifRecorder: any = ["get", "post", "put", "patch", "delete"].reduce((acc: any, method) => {
+      acc[method] = (path: string, ...handlers: any[]) => {
+        notifRoutes.push({ method: method.toUpperCase(), path, handlers });
+      };
+      return acc;
+    }, {});
+    setupNotificationRoutes(notifRecorder);
+
+    const vapidRoute = notifRoutes.find((r) => r.method === "GET" && r.path === "/api/notifications/vapid-public-key");
+    const subRoute = notifRoutes.find((r) => r.method === "POST" && r.path === "/api/notifications/push-subscribe");
+    const unsubRoute = notifRoutes.find((r) => r.method === "DELETE" && r.path === "/api/notifications/push-unsubscribe");
+
+    if (
+      !vapidRoute?.handlers.includes(authenticate) ||
+      !vapidRoute?.handlers.includes(requireActiveSubscription) ||
+      !subRoute?.handlers.includes(authenticate) ||
+      !subRoute?.handlers.includes(requireActiveSubscription) ||
+      !unsubRoute?.handlers.includes(authenticate) ||
+      !unsubRoute?.handlers.includes(requireActiveSubscription)
+    ) {
+      throw new Error("  ❌ FALHA: Rotas de push devem exigir authenticate e requireActiveSubscription.");
+    }
+
+    const pushStore = new Map<string, any>();
+    (db as any).collection = (name: string) => {
+      if (name === "barbershops") {
+        return {
+          doc: (shopId: string) => ({
+            collection: (subName: string) => {
+              if (subName === "push_subscriptions") {
+                return {
+                  doc: (docId: string) => ({
+                    get: async () => ({
+                      exists: pushStore.has(docId),
+                      data: () => pushStore.get(docId),
+                      ref: { delete: async () => { pushStore.delete(docId); } },
+                    }),
+                    set: async (payload: any) => {
+                      pushStore.set(docId, { ...payload, shopId });
+                    },
+                  }),
+                  where: (field: string, _op: string, val: any) => ({
+                    get: async () => ({
+                      docs: Array.from(pushStore.entries())
+                        .filter(([, v]) => field === "endpoint" && v.endpoint === val)
+                        .map(([k, v]) => ({
+                          id: k,
+                          data: () => v,
+                          ref: { delete: async () => { pushStore.delete(k); } },
+                        })),
+                    }),
+                  }),
+                };
+              }
+              return {};
+            },
+          }),
+        };
+      }
+      return originalDbCollection.call(db, name);
+    };
+
+    // GET vapid-public-key
+    let vapidStatus = 200;
+    let vapidBody: any = null;
+    await vapidRoute.handlers.at(-1)(
+      { user: { id: "u25", barbershopId: "s25", subscriptionStatus: "premium" } },
+      { status(c: number) { vapidStatus = c; return this; }, json(b: any) { vapidBody = b; return this; } }
+    );
+    if (vapidStatus !== 200 || vapidBody?.publicKey !== "BTestPublicKeyVapid1234567890") {
+      throw new Error(`  ❌ FALHA: GET vapid-public-key retornou status=${vapidStatus}, body=${JSON.stringify(vapidBody)}`);
+    }
+
+    // POST push-subscribe
+    const testEndpoint = "https://fcm.googleapis.com/fcm/send/test-device-25";
+    let subStatus = 0;
+    let subBody: any = null;
+    await subRoute.handlers.at(-1)(
+      {
+        user: { id: "u25", barbershopId: "s25", subscriptionStatus: "premium" },
+        headers: { "user-agent": "BarberToolTestBrowser/1.0" },
+        body: { endpoint: testEndpoint, keys: { p256dh: "p256dh_key_25", auth: "auth_key_25" } },
+      },
+      { status(c: number) { subStatus = c; return this; }, json(b: any) { subBody = b; return this; } }
+    );
+    if (subStatus !== 201 || !subBody?.success || pushStore.size !== 1) {
+      throw new Error(`  ❌ FALHA: POST push-subscribe falhou: status=${subStatus}, storeSize=${pushStore.size}`);
+    }
+
+    // DELETE push-unsubscribe
+    let unsubStatus = 200;
+    let unsubBody: any = null;
+    await unsubRoute.handlers.at(-1)(
+      {
+        user: { id: "u25", barbershopId: "s25", subscriptionStatus: "premium" },
+        body: { endpoint: testEndpoint },
+      },
+      { status(c: number) { unsubStatus = c; return this; }, json(b: any) { unsubBody = b; return this; } }
+    );
+    if (unsubStatus !== 200 || !unsubBody?.success || unsubBody?.removed !== 1 || Number(pushStore.size) !== 0) {
+      throw new Error(`  ❌ FALHA: DELETE push-unsubscribe falhou: status=${unsubStatus}, body=${JSON.stringify(unsubBody)}, storeSize=${pushStore.size}`);
+    }
+
+    console.log("  ✅ PASSOU: Rotas de push protegidas, salvam inscrição no Firestore e removem por endpoint.");
+    passedTests++;
+  } finally {
+    (db as any).collection = originalDbCollection;
+    process.env.VAPID_PUBLIC_KEY = oldVapidPub;
+    process.env.VAPID_PRIVATE_KEY = oldVapidPriv;
+    process.env.VAPID_SUBJECT = oldVapidSubj;
+  }
+
+  // -------------------------------------------------------------
+  // Teste 26: sendNewAppointmentPushToBarbershop envia payload correto com web-push mockado
+  // -------------------------------------------------------------
+  console.log("\n▶ Teste 26: sendNewAppointmentPushToBarbershop envia payload completo com web-push mockado");
+  try {
+    process.env.VAPID_PUBLIC_KEY = "BTestPublicKeyVapid26";
+    process.env.VAPID_PRIVATE_KEY = "TestPrivateKeyVapid26";
+    process.env.VAPID_SUBJECT = "mailto:suporte@barbertool.com";
+
+    let vapidConfigured: any = null;
+    const sentPayloads: Array<{ sub: any; payload: any }> = [];
+    setWebPushClientForTests({
+      setVapidDetails: (subject, publicKey, privateKey) => {
+        vapidConfigured = { subject, publicKey, privateKey };
+      },
+      sendNotification: async (sub, payload) => {
+        sentPayloads.push({ sub, payload: JSON.parse(payload) });
+        return { statusCode: 201 };
+      },
+    });
+
+    (db as any).collection = (name: string) => {
+      if (name === "barbershops") {
+        return {
+          doc: () => ({
+            collection: (sub: string) => {
+              if (sub === "push_subscriptions") {
+                return {
+                  get: async () => ({
+                    empty: false,
+                    docs: [
+                      {
+                        id: "sub_26",
+                        data: () => ({
+                          id: "sub_26",
+                          endpoint: "https://fcm.googleapis.com/fcm/send/dev-26",
+                          keys: { p256dh: "p26", auth: "a26" },
+                        }),
+                        ref: { delete: async () => {} },
+                      },
+                    ],
+                  }),
+                };
+              }
+              return {};
+            },
+          }),
+        };
+      }
+      return originalDbCollection.call(db, name);
+    };
+
+    const pushRes = await sendNewAppointmentPushToBarbershop({
+      barbershopId: "shop_26",
+      barbershopName: "Barbearia 26",
+      customerName: "Rafael Costa",
+      serviceName: "Corte + Barba",
+      barberName: "Lucas",
+      date: "2026-12-22T16:45:00",
+    });
+
+    const firstPayload = sentPayloads[0]?.payload;
+    if (
+      pushRes.sent !== 1 ||
+      pushRes.failed !== 0 ||
+      vapidConfigured?.subject !== "mailto:suporte@barbertool.com" ||
+      firstPayload?.title !== "Novo agendamento" ||
+      !firstPayload?.body?.includes("Rafael Costa") ||
+      !firstPayload?.body?.includes("Corte + Barba") ||
+      !firstPayload?.body?.includes("22/12/2026 às 16:45") ||
+      firstPayload?.data?.url !== "/dashboard"
+    ) {
+      throw new Error(`  ❌ FALHA: Envio push inesperado: res=${JSON.stringify(pushRes)}, payload=${JSON.stringify(firstPayload)}`);
+    }
+
+    console.log("  ✅ PASSOU: Push enviado com web-push mockado contendo cliente, serviço e data/hora.");
+    passedTests++;
+  } finally {
+    setWebPushClientForTests(null);
+    (db as any).collection = originalDbCollection;
+    process.env.VAPID_PUBLIC_KEY = oldVapidPub;
+    process.env.VAPID_PRIVATE_KEY = oldVapidPriv;
+    process.env.VAPID_SUBJECT = oldVapidSubj;
+  }
+
+  // -------------------------------------------------------------
+  // Teste 27: Falha de push não quebra agendamento público (mantém HTTP 201)
+  // -------------------------------------------------------------
+  console.log("\n▶ Teste 27: Falha no envio push não quebra POST /api/public/barber/:bookingToken/appointments (201)");
+  try {
+    process.env.VAPID_PUBLIC_KEY = "BTestPublicKeyVapid27";
+    process.env.VAPID_PRIVATE_KEY = "TestPrivateKeyVapid27";
+    process.env.VAPID_SUBJECT = "mailto:suporte@barbertool.com";
+    delete process.env.SUPPORT_EMAIL_USER;
+    delete process.env.SUPPORT_EMAIL_PASS;
+
+    let pushAttempted = false;
+    setWebPushClientForTests({
+      setVapidDetails: () => {},
+      sendNotification: async () => {
+        pushAttempted = true;
+        const err: any = new Error("Push gateway unavailable");
+        err.statusCode = 502;
+        throw err;
+      },
+    });
+
+    const publicRoutesList27: Array<{ method: string; path: string; handlers: any[] }> = [];
+    const pubRecorder27: any = ["get", "post", "put", "patch", "delete"].reduce((acc: any, method) => {
+      acc[method] = (path: string, ...handlers: any[]) => {
+        publicRoutesList27.push({ method: method.toUpperCase(), path, handlers });
+      };
+      return acc;
+    }, {});
+    setupPublicRoutes(pubRecorder27);
+
+    const createPublicHandler27 = publicRoutesList27.find(
+      (r) => r.method === "POST" && r.path === "/api/public/barber/:bookingToken/appointments"
+    )?.handlers.at(-1);
+
+    const svcUuid27 = "22222222-2222-4222-8222-222222222222";
+    (db as any).collection = (name: string) => {
+      if (name === "users") {
+        return {
+          where: () => ({
+            get: async () => ({
+              empty: false,
+              docs: [{ data: () => ({ id: "b27", name: "Marcos", email: "b27@b.com", phone: "11911112222", barbershopId: "s27", role: "barber" }) }],
+            }),
+          }),
+        };
+      }
+      if (name === "barbershops") {
+        return {
+          doc: () => ({
+            get: async () => ({
+              exists: true,
+              data: () => ({
+                id: "s27",
+                name: "Barbearia 27",
+                email: "dono27@barbearia.com",
+                phone: "11933334444",
+                subscriptionStatus: "premium",
+                schedulingType: "fixed",
+                slotDuration: 30,
+              }),
+            }),
+            collection: (sub: string) => {
+              if (sub === "services") {
+                return { doc: () => ({ get: async () => ({ exists: true, data: () => ({ name: "Barba", price: 35, duration: 30 }) }) }) };
+              }
+              if (sub === "appointments") {
+                return {
+                  where: () => ({ where: () => ({ where: () => ({ where: () => ({ get: async () => ({ docs: [] }) }) }) }) }),
+                  doc: () => ({ set: async () => {} }),
+                };
+              }
+              if (sub === "customers") {
+                return { where: () => ({ get: async () => ({ empty: true, docs: [] }) }), doc: () => ({ set: async () => {} }) };
+              }
+              if (sub === "notifications") {
+                return { doc: () => ({ set: async () => {} }) };
+              }
+              if (sub === "push_subscriptions") {
+                return {
+                  get: async () => ({
+                    empty: false,
+                    docs: [
+                      {
+                        id: "sub_27",
+                        data: () => ({
+                          id: "sub_27",
+                          endpoint: "https://fcm.googleapis.com/fcm/send/dev-27",
+                          keys: { p256dh: "p27", auth: "a27" },
+                        }),
+                        ref: { delete: async () => {} },
+                      },
+                    ],
+                  }),
+                };
+              }
+              return {};
+            },
+          }),
+        };
+      }
+      return originalDbCollection.call(db, name);
+    };
+
+    let status27 = 0;
+    let body27: any = null;
+    await createPublicHandler27(
+      {
+        params: { bookingToken: "tok_27" },
+        body: {
+          serviceId: svcUuid27,
+          customerName: "Cliente Teste 27",
+          customerPhone: "(11) 96666-5555",
+          date: "2026-12-23T14:00:00",
+        },
+      },
+      {
+        status(c: number) { status27 = c; return this; },
+        json(b: any) { body27 = b; return this; },
+      }
+    );
+
+    await new Promise((r) => setTimeout(r, 30));
+
+    if (status27 !== 201 || body27?.status !== "confirmed" || !pushAttempted) {
+      throw new Error(`  ❌ FALHA: Falha no push afetou o endpoint público: status=${status27}, pushAttempted=${pushAttempted}`);
+    }
+
+    console.log("  ✅ PASSOU: Falha no gateway push não bloqueou e manteve HTTP 201 no agendamento público.");
+    passedTests++;
+  } finally {
+    setWebPushClientForTests(null);
+    (db as any).collection = originalDbCollection;
+    process.env.VAPID_PUBLIC_KEY = oldVapidPub;
+    process.env.VAPID_PRIVATE_KEY = oldVapidPriv;
+    process.env.VAPID_SUBJECT = oldVapidSubj;
+    process.env.SUPPORT_EMAIL_USER = oldEmailUser;
+    process.env.SUPPORT_EMAIL_PASS = oldEmailPass;
+  }
+
+  // -------------------------------------------------------------
+  // Teste 28: Inscrições que retornam HTTP 404 ou 410 são removidas do Firestore
+  // -------------------------------------------------------------
+  console.log("\n▶ Teste 28: Inscrições com resposta 404 ou 410 são excluídas automaticamente do Firestore");
+  try {
+    process.env.VAPID_PUBLIC_KEY = "BTestPublicKeyVapid28";
+    process.env.VAPID_PRIVATE_KEY = "TestPrivateKeyVapid28";
+    process.env.VAPID_SUBJECT = "mailto:suporte@barbertool.com";
+
+    const deletedIds: string[] = [];
+    setWebPushClientForTests({
+      setVapidDetails: () => {},
+      sendNotification: async (sub) => {
+        if (sub.endpoint.endsWith("/gone-410")) {
+          const e: any = new Error("Gone");
+          e.statusCode = 410;
+          throw e;
+        }
+        if (sub.endpoint.endsWith("/notfound-404")) {
+          const e: any = new Error("Not Found");
+          e.statusCode = 404;
+          throw e;
+        }
+        return { statusCode: 201 };
+      },
+    });
+
+    (db as any).collection = (name: string) => {
+      if (name === "barbershops") {
+        return {
+          doc: () => ({
+            collection: (sub: string) => {
+              if (sub === "push_subscriptions") {
+                return {
+                  get: async () => ({
+                    empty: false,
+                    docs: [
+                      {
+                        id: "sub_gone",
+                        data: () => ({
+                          id: "sub_gone",
+                          endpoint: "https://fcm.googleapis.com/fcm/send/gone-410",
+                          keys: { p256dh: "p1", auth: "a1" },
+                        }),
+                        ref: { delete: async () => { deletedIds.push("sub_gone"); } },
+                      },
+                      {
+                        id: "sub_notfound",
+                        data: () => ({
+                          id: "sub_notfound",
+                          endpoint: "https://fcm.googleapis.com/fcm/send/notfound-404",
+                          keys: { p256dh: "p2", auth: "a2" },
+                        }),
+                        ref: { delete: async () => { deletedIds.push("sub_notfound"); } },
+                      },
+                      {
+                        id: "sub_valid",
+                        data: () => ({
+                          id: "sub_valid",
+                          endpoint: "https://fcm.googleapis.com/fcm/send/valid-201",
+                          keys: { p256dh: "p3", auth: "a3" },
+                        }),
+                        ref: { delete: async () => { deletedIds.push("sub_valid"); } },
+                      },
+                    ],
+                  }),
+                };
+              }
+              return {};
+            },
+          }),
+        };
+      }
+      return originalDbCollection.call(db, name);
+    };
+
+    const cleanupRes = await sendNewAppointmentPushToBarbershop({
+      barbershopId: "shop_28",
+      barbershopName: "Barbearia 28",
+      customerName: "Ana",
+      serviceName: "Corte",
+      date: "2026-12-24T09:00:00",
+    });
+
+    if (
+      cleanupRes.sent !== 1 ||
+      cleanupRes.removed !== 2 ||
+      cleanupRes.failed !== 0 ||
+      !deletedIds.includes("sub_gone") ||
+      !deletedIds.includes("sub_notfound") ||
+      deletedIds.includes("sub_valid")
+    ) {
+      throw new Error(`  ❌ FALHA: Limpeza 404/410 incorreta: res=${JSON.stringify(cleanupRes)}, deleted=${JSON.stringify(deletedIds)}`);
+    }
+
+    console.log("  ✅ PASSOU: Inscrições 404 e 410 excluídas do Firestore; inscrição válida mantida e enviada.");
+    passedTests++;
+  } finally {
+    setWebPushClientForTests(null);
+    (db as any).collection = originalDbCollection;
+    process.env.VAPID_PUBLIC_KEY = oldVapidPub;
+    process.env.VAPID_PRIVATE_KEY = oldVapidPriv;
+    process.env.VAPID_SUBJECT = oldVapidSubj;
+  }
+
   console.log("\n=============================================================");
-  console.log(`   SUCESSO TOTAL: ${passedTests}/21 TESTES PASSARAM COM ÊXITO!   `);
+  console.log(`   SUCESSO TOTAL: ${passedTests}/28 TESTES PASSARAM COM ÊXITO!   `);
   console.log("=============================================================\n");
 }

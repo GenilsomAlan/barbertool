@@ -124,6 +124,28 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["barbershopId", "title", "message", "type"]
+    },
+    "PushSubscription": {
+      "title": "PushSubscription",
+      "description": "Web Push device subscription for barbershop admins/barbers",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "barbershopId": { "type": "string" },
+        "userId": { "type": "string" },
+        "endpoint": { "type": "string" },
+        "keys": {
+          "type": "object",
+          "properties": {
+            "p256dh": { "type": "string" },
+            "auth": { "type": "string" }
+          }
+        },
+        "userAgent": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["barbershopId", "userId", "endpoint", "keys"]
     }
   },
   "firestore": {
@@ -150,6 +172,10 @@
     "/barbershops/{barbershopId}/notifications/{notificationId}": {
       "schema": "Notification",
       "description": "Notifications for shop admins/barbers"
+    },
+    "/barbershops/{barbershopId}/push_subscriptions/{subscriptionId}": {
+      "schema": "PushSubscription",
+      "description": "Web Push subscriptions for shop devices"
     }
   }
 }

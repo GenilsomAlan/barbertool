@@ -204,5 +204,19 @@ export const api = {
     list: () => fetchApi("/notifications"),
     markAllAsRead: () => fetchApi("/notifications/read-all", { method: "POST" }),
     clearAll: () => fetchApi("/notifications/all", { method: "DELETE" }),
+    getVapidPublicKey: () => fetchApi("/notifications/vapid-public-key"),
+    subscribePush: (data: {
+      endpoint: string;
+      keys: { p256dh: string; auth: string };
+    }) =>
+      fetchApi("/notifications/push-subscribe", {
+        method: "POST",
+        body: JSON.stringify(data),
+      }),
+    unsubscribePush: (endpoint: string) =>
+      fetchApi("/notifications/push-unsubscribe", {
+        method: "DELETE",
+        body: JSON.stringify({ endpoint }),
+      }),
   }
 };
